@@ -1,0 +1,98 @@
+name: HDR210 Windows x64
+on:
+  workflow_dispatch:
+    inputs:
+      backend:
+        type: choice
+        options: [d3d11, vulkan]
+        default: d3d11
+      config:
+        type: choice
+        options: [staged, modernz-zh]
+        default: staged
+      upload:
+        description: Upload package and manifest (publicly accessible in public repositories)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Read source lock
+        id: lock
+        run: |
+          $lock = Get-Content hdr210/sources.lock.json -Raw | ConvertFrom-Json
+          foreach ($entry in $lock.repositories.PSObject.Properties) {
+            if ($entry.Value -notmatch '^[0-9a-f]{40}$') { throw 'Invalid commit' }
+            "$($entry.Name.Replace('.', '_').Replace('-', '_'))=$($entry.Value)" >> $env:GITHUB_OUTPUT
+          }
+      - uses: actions/checkout@v7
+        with:
+          repository: longmao3663/mpv-src
+          ref: ${{ steps.lock.outputs.mpv_src }}
+          path: .cache/sources/mpv-src
+          token: ${{ secrets.HDR210_READ_TOKEN }}
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: longmao3663/hdr210-gpu
+          ref: ${{ steps.lock.outputs.hdr210_gpu }}
+          path: .cache/sources/hdr210-gpu
+          token: ${{ secrets.HDR210_READ_TOKEN }}
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: longmao3663/madvr-analysis
+          ref: ${{ steps.lock.outputs.madvr_analysis }}
+          path: .cache/sources/madvr-analysis
+          token: ${{ secrets.HDR210_READ_TOKEN }}
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        if: inputs.config == 'modernz-zh'
+        with:
+          repository: longmao3663/mpv.config
+          ref: ${{ steps.lock.outputs.mpv_config }}
+          path: .cache/sources/mpv.config
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - uses: msys2/setup-msys2@v2
+        id: msys
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-gcc
+      - name: Prepare native tools
+        run: |
+          python -m pip install meson==1.12.1 ninja
+          "${{ steps.msys.outputs.msys2-location }}\ucrt64\bin" >> $env:GITHUB_PATH
+      - name: Restore verified private dependency archive
+        env:
+          HDR210_READ_TOKEN: ${{ secrets.HDR210_READ_TOKEN }}
+        run: ./hdr210/build.ps1 -RestoreOnly
+      - name: Compile, test and package
+        env:
+          BACKEND: ${{ inputs.backend }}
+          PROFILE: ${{ inputs.config }}
+        run: |
+          ./hdr210/build.ps1 -Backend $env:BACKEND -Config $env:PROFILE -SourceRoot .cache/sources -BuildRoot out/ci
+      - uses: actions/upload-artifact@v7
+        if: inputs.upload || github.event.repository.private
+        with:
+          name: hdr210-${{ inputs.backend }}-${{ inputs.config }}
+          path: |
+            out/ci/*.zip
+            out/ci/manifest.json
+            out/ci/build.log
+          if-no-files-found: error

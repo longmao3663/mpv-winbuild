@@ -1,0 +1,22 @@
+{
+  "repositories": {
+    "mpv-src": "e47e52d28b6b4b6aca5691b498c1d5db0d460dbf",
+    "hdr210-gpu": "fd6961fdbfaf294d8f191937a85b367915f6ddff",
+    "madvr-analysis": "d7600c1be99482b22ff3522a211a8d16ee792cb5",
+    "mpv.config": "c4f8bd5c27833ab3061320ba947df75f166f988c"
+  },
+  "owner": "longmao3663",
+  "civetweb": "d7ba35bbb649209c66e582d5a0244ba988a15159",
+  "lua": {
+    "url": "https://www.lua.org/ftp/lua-5.2.4.tar.gz",
+    "sha256": "b9e2e4aad6789b3b63a056d442f7b39f0ecfca3ae0f1fc0ae4e9614401b69f4b"
+  },
+  "dxc": {
+    "url": "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.10.2611/dxc_2026_11_26.zip",
+    "sha256": "c3a3a2ae487b80907671eb2b141749a875fe316f50de228d1bf20eb96374f113"
+  },
+  "headers": {
+    "url": "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-vulkan-headers-1~1.4.363.0-1-any.pkg.tar.zst",
+    "sha256": "be602b2657cace531316e78b1eda4087e8f7f84ebb877f08fba198a2db06406a"
+  }
+}

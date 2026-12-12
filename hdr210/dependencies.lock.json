@@ -1,0 +1,8 @@
+{
+  "repo": "longmao3663/hdr210-gpu",
+  "tag": "hdr210-deps-20261211-v1",
+  "asset": "hdr210-deps.zip",
+  "sha256": "d09c30d82d86237d91541855bb997c612c9cd1fd871c9bc3f23615a81e942b02",
+  "civetweb": "d7ba35bbb649209c66e582d5a0244ba988a15159",
+  "civetweb_sha256": "6d78b5515cbe3fc7dee486a85cc00e2a9a3eb20e5f6292d4b644e5efe09d4213"
+}
