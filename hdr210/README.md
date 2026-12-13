@@ -57,6 +57,37 @@ python.exe -B hdr210/pack_dependencies.py .cache/hdr210 .cache/hdr210/sources/mp
 - 默认 `staged` 使用 reference 内的发行配置。可选 `modernz-zh` 从锁定的 mpv.config 检出 common、modernz 及中文配置，按 build.js 同一顺序合并，再安装 HDR210 菜单与预设。优先使用源码根目录的 mpv.config，缺少时自动检出到缓存。
 - 手工确认 Mode 1 与 ICtCp 切换、暂停、正反精确 seek、切源、保存和重启、V5 调参。物理 4K60 需要实机另验。
 
+## Linux 桌面版与 Windows 兼容性
+
+Linux x86-64 桌面版使用 `hdr210-gpu` 的 Vulkan SDK、`mpv-src` 的
+Vulkan 播放器和本仓库 `reference/portable_config` 内的 ModernZ、菜单及字体。
+构建与打包步骤见 [Linux 播放器构建说明](https://github.com/longmao3663/mpv-src/blob/br_dev_linux/packaging/linux/README.md)
+和 [Linux Vulkan SDK 构建说明](https://github.com/longmao3663/hdr210-gpu/blob/br_dev_linux/README.md)。
+
+| 仓库 | 改动与平台边界 |
+| --- | --- |
+| `mpv-src` | 增加 ELF SDK 检测、Linux Vulkan 输入上传和呈现适配、1080p Dolby Vision P5、Linux HTTP 服务适配和桌面便携打包。Windows 使用原有 DLL SDK、D3D11 和 Winsock/BCrypt 入口。 |
+| `hdr210-gpu` | 增加 Linux 控制器数学实现和可链接到共享库的内嵌资产。Dolby Vision 纹理按输入尺寸创建，属于两个平台共用的 GPU 代码。 |
+| `mpv-winbuild` | 记录 Linux 桌面构建，并在本分支固定播放器、GPU SDK 源码提交。Windows 打包器继续从本仓库的发行配置和 Windows Lua 生成便携目录。 |
+| `mpv.config`、`madvr-analysis` | 沿用源码锁中的主题配置与回归工具。 |
+
+Linux 文件选择器调用 Zenity、KDialog 或 Yad，Windows 继续使用平台原生
+对话框。mpv.net/.NET 插件、Windows 文件关联与 DXGI 显示状态属于 Windows
+环境能力。Linux 发布目录的脚本和相对 ELF RPATH 仅用于 Linux。
+
+`br_dev_linux` 的源码锁覆盖上述改动。Windows 构建须使用与该锁一致的干净
+源码，建议用 `-FetchSources` 取到独立目录。Linux 构建和本地回归已验证，
+该组提交的 Windows D3D11、Windows Vulkan 编译及设备实播仍待运行。
+在 Windows x64 UCRT64 环境分别执行
+
+```powershell
+./hdr210/build.ps1 -FetchSources -Backend d3d11 -BuildRoot out/linux-compat-d3d11
+./hdr210/build.ps1 -FetchSources -Backend vulkan -BuildRoot out/linux-compat-vulkan
+```
+
+复核 DLL 导出与依赖、HDR10 和 4K Dolby Vision Profile 5 播放、精确跳转与
+切源，以及菜单和远控。物理 HDR 输出需要 HDR 显示器和相应的系统显示设置。
+
 ## GitHub Actions
 
 手动触发 [HDR210 Windows x64](../.github/workflows/hdr210.yml)。在构建仓库设置 secret `HDR210_READ_TOKEN`，用仅对三个依赖仓库授予 Contents 读取权限的 fine-grained token。工作流按源码锁检出各仓库，使用 Windows runner 构建、执行自动测试并启动便携包。媒体实播由本机入口完成。

@@ -1,7 +1,7 @@
 {
   "repositories": {
-    "mpv-src": "e47e52d28b6b4b6aca5691b498c1d5db0d460dbf",
-    "hdr210-gpu": "fd6961fdbfaf294d8f191937a85b367915f6ddff",
+    "mpv-src": "48e48a0e0e57a9858a0759b67138f1460dedeefd",
+    "hdr210-gpu": "f33876b188f70cc55dafe48927527a55adf83d98",
     "madvr-analysis": "d7600c1be99482b22ff3522a211a8d16ee792cb5",
     "mpv.config": "c4f8bd5c27833ab3061320ba947df75f166f988c"
   },
