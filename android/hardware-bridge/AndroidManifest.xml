@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.hdr210.hardwarebridge">
+    <application android:label="Private G6 Lab" android:allowBackup="false" android:debuggable="true"
+        android:theme="@android:style/Theme.Material.NoActionBar">
+        <activity android:name=".ProbeActivity" android:exported="true" android:screenOrientation="portrait" />
+    </application>
+</manifest>

@@ -1,0 +1,9 @@
+*.apk
+*.jks
+*.so
+*.spv
+*.p010
+*.mp4
+out/
+evidence/
+/.ready-local

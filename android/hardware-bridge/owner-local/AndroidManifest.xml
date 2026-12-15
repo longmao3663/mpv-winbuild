@@ -1,0 +1,11 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.hdr210.hardwarebridge.owner">
+    <application android:label="G6 本机验证" android:allowBackup="false" android:debuggable="false"
+        android:theme="@android:style/Theme.Material.NoActionBar">
+        <activity android:name="dev.hdr210.hardwarebridge.OwnerActivity" android:exported="true" android:screenOrientation="portrait">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

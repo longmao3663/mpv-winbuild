@@ -1,0 +1,11 @@
+*.apk
+*.jks
+*.ks
+*.so
+*.spv
+*.bin
+*.settings
+*.p010
+*.mp4
+out/
+bundle/
