@@ -49,3 +49,37 @@ The debug key, APK, input blobs, and captures stay outside the repository.
 Scope is a three-frame software-fed P010 → HDR210 → SDR preview on the lab emulator.
 It does not prove MediaCodec, AHardwareBuffer, platform HDR output, audio, a full player,
 physical screen accuracy, a target ARM device, Sony A80K, or sustained throughput.
+
+## Optional compressed-input QA
+
+Pass the G5 native library to `build.sh` with its frozen private n9.1 FFmpeg
+libraries as the third argument; the uncompressed G3 invocation stays valid.
+The Activity's `encoded_mode` selects the additional JNI entry point:
+1 = three-frame uncropped Main10, 2 = six-frame conformance-crop/B-frame Main10.
+The harness stages the requested **MP4 only** and immutable renderer assets.
+G2 readback remains on the host; it neither feeds the renderer nor ships in
+the APK. The APK additionally contains only the pinned libavformat, libavcodec
+and libavutil used by this private test app.
+
+```bash
+./build.sh "$bundle/libhdr210_linked.so" "$out/build" "$bundle/lib"
+./run-encoded-emulator.sh emulator-5582 "$out/build/linked-surface.apk" \
+  "$bundle" "$bundle/SHA256SUMS" "$out/padded-default" padded default
+```
+
+Encoded validation checks consecutive decoder releases, display-order PTS,
+time base, exact visible P010 payload size, explicit conformance crop, EOF,
+same-surface idle, complete repeat after recreate, and occurrence/order of
+each `DECODE_FEED` before its matching native present. It also checks that the
+software frame mapping used no raw spool, that the app has no raw movie file,
+and that the rendering path presents its own final image without RGBA readback.
+The deliberate QA PixelCopy captures are separate from the render path.
+A `wrong-mode` run feeds the small frame fixture to padded mode and must reject
+it before presentation or capture.
+
+Color comparison uses the 36 exact raw-source Linux reference lattice sample
+positions per capture. The padded test uses an independent six-frame witness
+(`padded-linux.pxr`), including the final three frames; the main case uses the
+G2 three-frame witness. Both readbacks stay on the host. This uses FFmpeg **software** decoding of the
+fixed Main10 fixtures, not Android MediaCodec, hardware decode, or a streaming
+playback clock.

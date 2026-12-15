@@ -35,6 +35,8 @@ public final class ProbeActivity extends Activity {
     static { System.loadLibrary("hdr210_linked"); }
     static native int nativeStart(Surface surface, String assetsDir, String hgpPath,
                                    long epoch, boolean forceUnorm);
+    static native int nativeStartEncoded(Surface surface, String assetsDir, String mp4,
+                                          int mode, long epoch, boolean forceUnorm);
     static native int nativeStep(long epoch, int ordinal);
     static native int nativeStop(long epoch);
 
@@ -44,6 +46,7 @@ public final class ProbeActivity extends Activity {
     private SurfaceView view;
     private long epoch;
     private int joinedDestroys;
+    private int encodedMode, frameCount;
     private boolean forceUnorm, surfaceStarted, expectedDestroy, finished;
     /** Accessed only by the GPU executor: actual JNI session ownership. */
     private long active;
@@ -51,6 +54,9 @@ public final class ProbeActivity extends Activity {
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
         forceUnorm = getIntent().getBooleanExtra("force_unorm", false);
+        encodedMode = getIntent().getIntExtra("encoded_mode", 0);
+        if (encodedMode < 0 || encodedMode > 2) { fail("unsupported encoded mode"); return; }
+        frameCount = encodedMode == 2 ? 6 : 3;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
@@ -107,7 +113,8 @@ public final class ProbeActivity extends Activity {
                     main.postDelayed(ProbeActivity.this::createSurface, 220);
                 } else if (!finished && current == 2) {
                     if (joinedDestroys != 2) fail("expected two joined destroys");
-                    else finishProbe("PASS 7 sRGB PixelCopy captures; idle held frame; 2 epochs; stale and ordinal guards");
+                    else finishProbe("PASS " + (2*frameCount+1) +
+                            " sRGB PixelCopy captures; idle held frame; 2 epochs; stale and ordinal guards");
                 }
             }
         });
@@ -118,9 +125,14 @@ public final class ProbeActivity extends Activity {
     private void start(Surface surface, long current) {
         if (active != 0) { postFail("already active epoch=" + active); return; }
         File files = getFilesDir();
-        int rc = nativeStart(surface, new File(files, "assets").getAbsolutePath(),
-                new File(files, "source.hgp").getAbsolutePath(), current, forceUnorm);
+        String assets = new File(files, "assets").getAbsolutePath();
+        // G3's raw test route stays unchanged. The encoded test opens only the MP4.
+        int rc = encodedMode == 0
+                ? nativeStart(surface, assets, new File(files, "source.hgp").getAbsolutePath(), current, forceUnorm)
+                : nativeStartEncoded(surface, assets, new File(files, "source.mp4").getAbsolutePath(),
+                                     encodedMode, current, forceUnorm);
         Log.i(TAG, "NATIVE_START epoch=" + current + " force_unorm=" + forceUnorm + " rc=" + rc);
+        if (encodedMode != 0) Log.i(TAG, "INPUT_MODE epoch=" + current + " encoded_mode=" + encodedMode + " frames=" + frameCount);
         if (rc != OK) { postFail("native start rc=" + rc); return; }
         active = current;
         int bad = nativeStep(current, 0);
@@ -187,7 +199,7 @@ public final class ProbeActivity extends Activity {
                     // No step while held. Surface and native history remain live.
                     Log.i(TAG, "HOLD_SAME_SURFACE_WITHOUT_STEP interval_ms=" + IDLE_MS);
                     main.postDelayed(() -> copy(surface, current, ordinal, true, 0), IDLE_MS);
-                } else if (ordinal < 3) {
+                } else if (ordinal < frameCount) {
                     gpu.execute(() -> step(surface, current, ordinal + 1));
                 } else {
                     expectedDestroy = true;
