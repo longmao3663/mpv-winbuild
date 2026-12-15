@@ -1,0 +1,4 @@
+<resources>
+    <item name="play_pause" type="id" />
+    <item name="seek_forward" type="id" />
+</resources>
