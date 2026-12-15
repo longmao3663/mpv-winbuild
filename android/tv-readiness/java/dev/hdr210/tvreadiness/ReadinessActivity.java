@@ -52,10 +52,11 @@ public final class ReadinessActivity extends Activity {
     private LinearLayout root, probeHolder;
     private TextView body;
     private ScrollView scroll;
-    private Button run, show, copy, save;
+    private Button run, show, blocker, copy, save;
     private SurfaceView probe;
-    private boolean waiting, submitted, showJson, dead;
-    private String latest, summary;
+    private boolean waiting, submitted, dead;
+    private int page; // 0 summary, 1 JSON, 2 blockers.
+    private String latest, summary, blockerSummary;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -80,6 +81,7 @@ public final class ReadinessActivity extends Activity {
         root.addView(controls);
         run=button(controls,"开始检查");
         show=button(controls,"查看 JSON");
+        blocker=button(controls,"阻断项");
         copy=button(controls,"复制 JSON");
         save=button(controls,"保存 JSON");
         enableReportActions(false);
@@ -97,13 +99,8 @@ public final class ReadinessActivity extends Activity {
         scroll.addView(body,new ScrollView.LayoutParams(-1,-2));
 
         run.setOnClickListener(v->beginProbe());
-        show.setOnClickListener(v-> {
-            showJson=!showJson;
-            show.setText(showJson?"查看摘要":"查看 JSON");
-            body.setText(showJson?latest:summary);
-            scroll.scrollTo(0,0);
-            if (showJson) { scroll.requestFocus(); Log.i(TAG,"USER_VIEWED_JSON"); }
-        });
+        show.setOnClickListener(v->showPage(page==1?0:1));
+        blocker.setOnClickListener(v->showPage(page==2?0:2));
         copy.setOnClickListener(v->{
             if (latest==null) return;
             ClipboardManager clipboard=getSystemService(ClipboardManager.class);
@@ -131,7 +128,19 @@ public final class ReadinessActivity extends Activity {
     }
 
     private void enableReportActions(boolean yes) {
-        show.setEnabled(yes); copy.setEnabled(yes); save.setEnabled(yes);
+        show.setEnabled(yes); blocker.setEnabled(yes); copy.setEnabled(yes); save.setEnabled(yes);
+    }
+
+    private void showPage(int next) {
+        if (latest==null) return;
+        page=next;
+        show.setText(page==1?"查看摘要":"查看 JSON");
+        blocker.setText(page==2?"查看摘要":"阻断项");
+        body.setTextSize(page==2?13:16);
+        body.setText(page==1?latest:page==2?blockerSummary:summary);
+        scroll.scrollTo(0,0);
+        if (page==1) { scroll.requestFocus(); Log.i(TAG,"USER_VIEWED_JSON"); }
+        if (page==2) { scroll.requestFocus(); Log.i(TAG,"USER_VIEWED_VULKAN_BLOCKERS"); }
     }
 
     private void announce(String text) { Toast.makeText(this,text,Toast.LENGTH_SHORT).show(); }
@@ -142,8 +151,10 @@ public final class ReadinessActivity extends Activity {
         submitted=false;
         run.setEnabled(false);
         enableReportActions(false);
-        showJson=false;
+        page=0;
         show.setText("查看 JSON");
+        blocker.setText("阻断项");
+        body.setTextSize(16);
         body.setText("正在检查设备和只读 Vulkan 能力，请稍等…");
         SurfaceView created=new SurfaceView(this);
         probe=created;
@@ -197,7 +208,8 @@ public final class ReadinessActivity extends Activity {
                 String json=report.toString(2)+"\n";
                 commit(json);
                 String digest=makeSummary(report);
-                handler.post(()->complete(json,digest));
+                String blockers=VulkanBlockers.render(vulkan);
+                handler.post(()->complete(json,digest,blockers));
             } catch (RuntimeException|JSONException|IOException error) {
                 handler.post(()->failed(error.getClass().getSimpleName()));
             }
@@ -259,10 +271,11 @@ public final class ReadinessActivity extends Activity {
             "实际解码、缓冲导入、显示与 4K60 都未测试。可选择保存或复制 JSON。";
     }
 
-    private void complete(String json,String detail) {
+    private void complete(String json,String detail,String blockers) {
         if (dead) return;
         latest=json;
         summary=detail;
+        blockerSummary=blockers;
         body.setText(summary);
         scroll.scrollTo(0,0);
         waiting=false;
