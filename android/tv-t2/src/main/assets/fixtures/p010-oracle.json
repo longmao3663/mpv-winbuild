@@ -1,0 +1,108 @@
+{
+  "schema": "hdr210-tv-t2-p010-oracle-v1",
+  "filename": "tv-t2-1080p24-main10-hdr10.mp4",
+  "source_sha256": "058950b6c4264a1d023e59999a69ab9864b5d91a0d8f31361c1362a995efd7f8",
+  "oracle": "ffmpeg version 6.1.1-3ubuntu5 Copyright (c) 2000-2023 the FFmpeg developers",
+  "width": 1920,
+  "height": 1080,
+  "coded_width": 1920,
+  "coded_height": 1080,
+  "fps": "24/1",
+  "time_base": "1/24000",
+  "total_frames": 72,
+  "normative": "Visible little-endian P010, tight Y followed by interleaved Cb,Cr",
+  "range": "tv",
+  "matrix": "bt2020nc",
+  "transfer": "smpte2084",
+  "primaries": "bt2020",
+  "chroma_location": "left",
+  "records": [
+    {
+      "ordinal": 1,
+      "pts_ticks": 0,
+      "pts_us_floor": 0,
+      "bytes": 6220800,
+      "sha256": "3a0db501daf8e671d2b3cc5cd7950788b8154f7ac47c1ffb35ae4f13bc477267",
+      "y_sha256": "4fba7bf6a8c8bbbedcc88e7beb3bfda57919556d909766b2fd0056262559e099",
+      "uv_sha256": "e9fad6d27ed63ff62480ddbfb13d3cdea33db800c321e9f9668db66f18787145",
+      "low_two_histogram_Y_Cb_Cr": [
+        [
+          518662,
+          517134,
+          518306,
+          519498
+        ],
+        [
+          130496,
+          130298,
+          130323,
+          127283
+        ],
+        [
+          129934,
+          130074,
+          129952,
+          128440
+        ]
+      ]
+    },
+    {
+      "ordinal": 2,
+      "pts_ticks": 1000,
+      "pts_us_floor": 41666,
+      "bytes": 6220800,
+      "sha256": "8980b47d469ab3a9124a8ce41f771b41dadc7f83cb4807f663902d2bb457e7ce",
+      "y_sha256": "b585c988ab6be24e81468c144300623c44f556eaf6716d9c6e786771efce0afe",
+      "uv_sha256": "3aa017152f343a7af10718b20325755b1df529538ed5b159dfedeebef263d307",
+      "low_two_histogram_Y_Cb_Cr": [
+        [
+          519625,
+          518600,
+          517034,
+          518341
+        ],
+        [
+          127672,
+          130062,
+          129618,
+          131048
+        ],
+        [
+          130572,
+          135686,
+          128301,
+          123841
+        ]
+      ]
+    },
+    {
+      "ordinal": 3,
+      "pts_ticks": 2000,
+      "pts_us_floor": 83333,
+      "bytes": 6220800,
+      "sha256": "a9e728f1d7e5d5c80b1165caeb21fe8a226c14ceebd14d32c3f0d52c36cb16d6",
+      "y_sha256": "e48356e2a5fbd5a4f734fe1daac36731f786526594eb5e9d01f4148a90195b89",
+      "uv_sha256": "c95c470fb0b91400417a0fabf6022c0b8c8a91ba7e3ef22caa5d89d52ceb4de6",
+      "low_two_histogram_Y_Cb_Cr": [
+        [
+          517813,
+          518135,
+          519722,
+          517930
+        ],
+        [
+          125077,
+          132315,
+          132106,
+          128902
+        ],
+        [
+          128125,
+          127644,
+          130035,
+          132596
+        ]
+      ]
+    }
+  ]
+}
