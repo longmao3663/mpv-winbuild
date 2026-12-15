@@ -1,0 +1,11 @@
+*.apk
+*.jks
+*.ks
+*.spv
+*.so
+*.bin
+*.mp4
+*.p010
+*.class
+out/
+__pycache__/
