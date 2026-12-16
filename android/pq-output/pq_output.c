@@ -40,6 +40,7 @@ PqwStatus pqw_select_surface(PqwSurface *out,PqwRequirements r,bool present,
     memset(out,0,sizeof *out);
     if (!caps || (count && !pairs) || count>PQW_MAX_SURFACE_PAIRS) return PQW_BAD_ARGUMENT;
     out->caps=*caps;
+    out->formats_known=out->caps_known=true;
     out->pairs_count=count;
     if (count) memcpy(out->pairs,pairs,count*sizeof *pairs);
     const PqwStatus why=gate(r,present);
@@ -49,9 +50,14 @@ PqwStatus pqw_select_surface(PqwSurface *out,PqwRequirements r,bool present,
         if (pqw_is_hdr10_pair(pairs[i]) && (!pqw_is_hdr10_pair(match) ||
              pairs[i].format==VK_FORMAT_A2B10G10R10_UNORM_PACK32)) match=pairs[i];
     if (!pqw_is_hdr10_pair(match)) return PQW_NO_EXACT_COLOR_PAIR;
+    /* Android's Vulkan WSI may advertise only INHERIT: composition is
+     * WindowManager-owned. Both paths encode all fragment alpha as 1.0. */
+    const VkCompositeAlphaFlagBitsKHR alpha=
+        (caps->supportedCompositeAlpha&VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR)
+        ? VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR : VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
     if (!(caps->supportedUsageFlags&VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) ||
         !(caps->supportedTransforms&VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) ||
-        !(caps->supportedCompositeAlpha&VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR) ||
+        !(caps->supportedCompositeAlpha&alpha) ||
         caps->maxImageArrayLayers<1 || !caps->minImageCount || caps->minImageCount==UINT32_MAX ||
         (caps->maxImageCount && caps->maxImageCount<caps->minImageCount)) return PQW_BAD_SURFACE_CAPS;
     const VkExtent2D size=caps->currentExtent.width==UINT32_MAX ? expected : caps->currentExtent;
@@ -61,6 +67,7 @@ PqwStatus pqw_select_surface(PqwSurface *out,PqwRequirements r,bool present,
         return PQW_BAD_SURFACE_EXTENT;
     out->extent=size;
     out->pair=match;
+    out->alpha=alpha;
     return PQW_OK;
 }
 PqwStatus pqw_query_surface(PqwSurface *out,PqwRequirements r,VkPhysicalDevice gpu,
@@ -83,10 +90,14 @@ PqwStatus pqw_query_surface(PqwSurface *out,PqwRequirements r,VkPhysicalDevice g
     uint32_t count=0;
     out->query_result=vkGetPhysicalDeviceSurfaceFormatsKHR(gpu,surface,&count,NULL);
     if (out->query_result!=VK_SUCCESS) return PQW_VULKAN_FAILURE;
-    if (!count || count>PQW_MAX_SURFACE_PAIRS) return PQW_NO_EXACT_COLOR_PAIR;
+    if (!count) { out->formats_known=true; return PQW_NO_EXACT_COLOR_PAIR; }
+    if (count>PQW_MAX_SURFACE_PAIRS) return PQW_NO_EXACT_COLOR_PAIR;
     VkSurfaceFormatKHR pairs[PQW_MAX_SURFACE_PAIRS];
     out->query_result=vkGetPhysicalDeviceSurfaceFormatsKHR(gpu,surface,&count,pairs);
     if (out->query_result!=VK_SUCCESS) return PQW_VULKAN_FAILURE;
+    out->pairs_count=count;
+    out->formats_known=true;
+    memcpy(out->pairs,pairs,count*sizeof *pairs);
     VkSurfaceCapabilitiesKHR caps;
     out->query_result=vkGetPhysicalDeviceSurfaceCapabilitiesKHR(gpu,surface,&caps);
     if (out->query_result!=VK_SUCCESS) return PQW_VULKAN_FAILURE;
@@ -94,13 +105,15 @@ PqwStatus pqw_query_surface(PqwSurface *out,PqwRequirements r,VkPhysicalDevice g
 }
 bool pqw_swapchain_info(VkSwapchainCreateInfoKHR *out,const PqwSurface *s,VkSurfaceKHR surface) {
     if (!out || !s || !surface || !pqw_is_hdr10_pair(s->pair) || !extent_valid(s->extent)) return false;
+    if ((s->alpha!=VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR && s->alpha!=VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR)
+        || !(s->caps.supportedCompositeAlpha&s->alpha)) return false;
     uint32_t n=s->caps.minImageCount+1;
     if (s->caps.maxImageCount && n>s->caps.maxImageCount) n=s->caps.maxImageCount;
     *out=(VkSwapchainCreateInfoKHR){.sType=VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,.surface=surface,
         .minImageCount=n,.imageFormat=s->pair.format,.imageColorSpace=s->pair.colorSpace,
         .imageExtent=s->extent,.imageArrayLayers=1,.imageUsage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
         .imageSharingMode=VK_SHARING_MODE_EXCLUSIVE,.preTransform=VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR,
-        .compositeAlpha=VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,.presentMode=VK_PRESENT_MODE_FIFO_KHR,.clipped=VK_TRUE};
+        .compositeAlpha=s->alpha,.presentMode=VK_PRESENT_MODE_FIFO_KHR,.clipped=VK_TRUE};
     return true;
 }
 PqwStatus pqw_validate_source(const PqwSource *s,VkExtent2D out) {

@@ -37,6 +37,8 @@ typedef struct {
     VkSurfaceCapabilitiesKHR caps;
     VkExtent2D extent;
     VkResult query_result;
+    VkCompositeAlphaFlagBitsKHR alpha;
+    bool formats_known,caps_known;
     uint32_t pairs_count;
     VkSurfaceFormatKHR pairs[PQW_MAX_SURFACE_PAIRS]; /* local-only diagnostics */
 } PqwSurface;

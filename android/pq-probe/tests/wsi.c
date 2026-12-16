@@ -21,7 +21,8 @@ static Probe fresh(void) {
         .caps={.minImageCount=2,.maxImageCount=3,.currentExtent={UINT32_MAX,UINT32_MAX},
             .minImageExtent={32,32},.maxImageExtent={4096,4096},
             .supportedTransforms=VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR,
-            .currentTransform=VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR},
+            .currentTransform=VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR,
+            .supportedCompositeAlpha=VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR},
         .hdr={.sType=VK_STRUCTURE_TYPE_HDR_METADATA_EXT,.maxLuminance=1000}};
 }
 
@@ -30,6 +31,7 @@ VkResult vkCreateSwapchainKHR(VkDevice dev,const VkSwapchainCreateInfoKHR *ci,
     (void)dev; (void)alloc;
     assert(ci->imageFormat==expected_fmt && ci->imageColorSpace==VK_COLOR_SPACE_HDR10_ST2084_EXT);
     assert(ci->minImageCount==3 && ci->imageExtent.width==321 && ci->imageExtent.height==187);
+    assert(ci->compositeAlpha==VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR);
     assert(ci->imageUsage==VK_IMAGE_USAGE_TRANSFER_DST_BIT && ci->presentMode==VK_PRESENT_MODE_FIFO_KHR);
     if (create_result==VK_SUCCESS) *swap=HANDLE(VkSwapchainKHR,1);
     return create_result;

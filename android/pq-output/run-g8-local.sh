@@ -38,7 +38,7 @@ for abi in arm64-v8a x86_64; do
     "$join" --hdr-wsi "$abi" "$soft" "$out/$abi" "$ndk"
     so="$out/$abi/$abi/libhdr210_hdrpreview.so"
     "$bin/llvm-nm" -D --defined-only "$so" | awk '{print $3}' | LC_ALL=C sort >"$out/$abi.exports"
-    diff -u <(printf 'Java_dev_hdr210_preview_NativeHdrPreview_native%s\n' Commit Finish Stage Start Stop) "$out/$abi.exports"
+    diff -u <(printf 'Java_dev_hdr210_preview_NativeHdrPreview_native%s\n' Commit Finish OutputDiagnostic Stage Start Stop) "$out/$abi.exports"
     "$bin/llvm-readelf" -hldW "$so" > "$out/$abi.elf"
     grep -F 'libnativewindow.so' "$out/$abi.elf" >/dev/null
     ! grep -Ei 'NEEDED.*(libavcodec|libavformat|libavutil|libcrypto)' "$out/$abi.elf"

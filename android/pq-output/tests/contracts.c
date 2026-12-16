@@ -1,4 +1,5 @@
 #include "pq_output.h"
+#include "pq_diagnostic.h"
 #include <assert.h>
 #include <stdint.h>
 #include <math.h>
@@ -48,7 +49,15 @@ int main(void) {
     assert(pqw_select_surface(&surface,yes,true,dst,&invalid,COUNT,pairs)==PQW_BAD_SURFACE_EXTENT);
     invalid=caps; invalid.supportedUsageFlags=VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     assert(pqw_select_surface(&surface,yes,true,dst,&invalid,COUNT,pairs)==PQW_BAD_SURFACE_CAPS);
+    /* Android's documented WSI support can be INHERIT-only. It must still
+     * require the exact packed 10-bit/PQ pair and report the chosen alpha. */
     invalid=caps; invalid.supportedCompositeAlpha=VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
+    assert(pqw_select_surface(&surface,yes,true,dst,&invalid,COUNT,pairs)==PQW_OK);
+    assert(pqw_swapchain_info(&ci,&surface,HANDLE(VkSurfaceKHR,1)));
+    assert(ci.compositeAlpha==VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR && ci.imageFormat==pairs[6].format &&
+           ci.imageColorSpace==VK_COLOR_SPACE_HDR10_ST2084_EXT);
+    assert(pqw_select_surface(&surface,yes,true,dst,&invalid,COUNT-2,pairs)==PQW_NO_EXACT_COLOR_PAIR);
+    invalid.supportedCompositeAlpha=VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR;
     assert(pqw_select_surface(&surface,yes,true,dst,&invalid,COUNT,pairs)==PQW_BAD_SURFACE_CAPS);
     invalid=caps; invalid.supportedTransforms=VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR;
     assert(pqw_select_surface(&surface,yes,true,dst,&invalid,COUNT,pairs)==PQW_BAD_SURFACE_CAPS);
@@ -95,6 +104,24 @@ int main(void) {
     assert(pqw_evidence_init(&e,12,&surface,pq)==PQW_OK);
     assert(pqw_before_present(&e,12,1,-22)==PQW_BAD_LAYER_DATASPACE);
     assert(e.closed && !e.present_attempts && !e.qualified_submissions);
+    PqwDiagnostic trace;
+    pqd_start(&trace,22);
+    assert(trace.epoch==22 && trace.word[Q_SCHEMA]==1 && trace.word[Q_CLEANUP]==-1);
+    assert(trace.word[Q_STATUS]==-1 && trace.word[Q_VK]==INT32_MIN);
+    invalid=caps; invalid.supportedCompositeAlpha=VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
+    assert(pqw_select_surface(&surface,yes,true,dst,&invalid,COUNT-2,pairs)==PQW_NO_EXACT_COLOR_PAIR);
+    pqd_surface(&trace,&surface,PQW_NO_EXACT_COLOR_PAIR);
+    assert(trace.word[Q_STAGE]==D_SURFACE_PAIRS && trace.word[Q_EXACT_PAIRS]==0 &&
+           trace.word[Q_ALPHA_MASK]==8 && trace.word[Q_ALPHA_CHOSEN]==-1);
+    assert(pqw_select_surface(&surface,yes,true,dst,&invalid,COUNT,pairs)==PQW_OK);
+    pqd_surface(&trace,&surface,PQW_OK);
+    assert(trace.word[Q_EXACT_PAIRS]==2 && trace.word[Q_ALPHA_CHOSEN]==8);
+    pqd_at(&trace,D_DATASPACE_CREATE);
+    trace.word[Q_DS_CREATE]=0;
+    trace.word[Q_STATUS]=PQW_BAD_LAYER_DATASPACE;
+    trace.word[Q_CLEANUP]=D_CLEANUP_CONFIRMED;
+    assert(trace.word[Q_STAGE]==D_DATASPACE_CREATE && trace.word[Q_DS_CREATE]==0 &&
+           trace.word[Q_ALPHA_MASK]==8 && trace.word[Q_STATUS]==PQW_BAD_LAYER_DATASPACE);
     printf("WSI contract PASS: 16 gate combinations, strict extents/caps, 8 SDR/source guards, live/dead/dataspace epoch records\n");
     return 0;
 }

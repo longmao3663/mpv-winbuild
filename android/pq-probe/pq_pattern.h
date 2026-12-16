@@ -36,13 +36,18 @@ static inline bool pq_format(VkSurfaceFormatKHR f) {
     return f.colorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT &&
         (f.format == VK_FORMAT_A2B10G10R10_UNORM_PACK32 || f.format == VK_FORMAT_A2R10G10B10_UNORM_PACK32);
 }
+static inline VkCompositeAlphaFlagBitsKHR pq_composite_alpha(VkCompositeAlphaFlagsKHR mask) {
+    if (mask&VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR) return VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+    if (mask&VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR) return VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
+    return 0;
+}
 static inline const char *pq_gate(bool ext, bool display, bool pair, bool queue, bool usage,
                                   bool metadata_requested, bool metadata_supported) {
     if (!ext) return "NO_SWAPCHAIN_COLORSPACE";
     if (!display) return "NO_DISPLAY_HDR10";
     if (!pair) return "NO_PACKED_10BIT_PQ_PAIR";
     if (!queue) return "NO_PRESENT_QUEUE";
-    if (!usage) return "NO_TRANSFER_DST_OR_OPAQUE";
+    if (!usage) return "NO_TRANSFER_DST_OR_COMPOSITE_ALPHA";
     if (metadata_requested && !metadata_supported) return "NO_HDR_METADATA";
     return NULL;
 }

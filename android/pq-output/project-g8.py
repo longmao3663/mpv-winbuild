@@ -8,6 +8,8 @@ import sys
 import tempfile
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0,str(HERE/"g8"))
+from instrument import instrument
 MAPPER = "cb113f8fad1db1b976176318f74ae1117be18753"
 def edit(path, *patches):
     if not path.is_file() or path.is_symlink() or path.stat().st_nlink != 1:
@@ -36,9 +38,9 @@ def project(producer, mapper, out):
         subprocess.run([sys.executable,"-B",str(m/"project-preview.py"),str(producer),str(out)],check=True)
     dst=out/"tools/android-pq-output"
     dst.mkdir(mode=0o700)
-    for f in ("pq_output.h","pq_output.c"):
+    for f in ("pq_output.h","pq_output.c","pq_diagnostic.h"):
         shutil.copyfile(HERE/f,dst/f)
-    for f in ("common.inc","offscreen.inc","window-pipeline.inc","NativeHdrPreview.java"):
+    for f in ("common.inc","offscreen.inc","window-pipeline.inc","NativeHdrPreview.java","diagnostic.inc","diagnostics_export.inc"):
         shutil.copyfile(HERE/"g8"/f,dst/f)
 
     render=out/"tools/android-render/render.c"
@@ -162,6 +164,8 @@ static void window_present(uint32_t ordinal)
                       " present_attempts=%u qualified_submissions=%u producer_ds=%d/%d/%d display_cadence=not_measured metadata=omitted",
                       preview.committed,preview.first_pts,preview.last_pts,wa.pqproof.present_attempts,wa.pqproof.qualified_submissions,
                       wa.pqproof.created_dataspace,wa.pqproof.pre_dataspace,wa.pqproof.post_dataspace);'''))
+
+    instrument(edit,render,window,bridge)
 
     build=out/"tools/android-render/build-linked.sh"
     edit(build,

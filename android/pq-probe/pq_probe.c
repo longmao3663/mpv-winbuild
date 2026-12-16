@@ -182,7 +182,7 @@ static bool pick_device(Probe *p, bool hdr_display, bool need_meta) {
         VkSurfaceCapabilitiesKHR caps;
         CHECK(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(gpu,p->surface,&caps));
         const bool usage=(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT) &&
-                         (caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR);
+                         pq_composite_alpha(caps.supportedCompositeAlpha);
         note(p,"usage=0x%x alpha=0x%x\n",caps.supportedUsageFlags,caps.supportedCompositeAlpha);
         const char *why=pq_gate(p->colorspace,hdr_display,fmt!=VK_FORMAT_UNDEFINED,
                                 family!=UINT32_MAX,usage,need_meta,has[1]);
@@ -260,12 +260,14 @@ static bool make_surface_target(Probe *p) {
          h>=caps->minImageExtent.height && h<=caps->maxImageExtent.height,"BAD_SURFACE_EXTENT");
     uint32_t count=caps->minImageCount+1;
     if (caps->maxImageCount && count>caps->maxImageCount) count=caps->maxImageCount;
+    const VkCompositeAlphaFlagBitsKHR alpha=pq_composite_alpha(caps->supportedCompositeAlpha);
+    NEED(alpha,"NO_COMPOSITE_ALPHA");
     VkSwapchainCreateInfoKHR ci={.sType=VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
         .surface=p->surface,.minImageCount=count,.imageFormat=p->format,
         .imageColorSpace=VK_COLOR_SPACE_HDR10_ST2084_EXT,.imageExtent=p->extent,
         .imageArrayLayers=1,.imageUsage=VK_IMAGE_USAGE_TRANSFER_DST_BIT,
         .imageSharingMode=VK_SHARING_MODE_EXCLUSIVE,.preTransform=VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR,
-        .compositeAlpha=VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,.presentMode=VK_PRESENT_MODE_FIFO_KHR,
+        .compositeAlpha=alpha,.presentMode=VK_PRESENT_MODE_FIFO_KHR,
         .clipped=VK_TRUE};
     CHECK(vkCreateSwapchainKHR(p->dev,&ci,NULL,&p->swap));
     /* WSI must establish the right producer dataspace. Do not force a tag after the fact. */

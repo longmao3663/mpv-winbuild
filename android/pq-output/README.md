@@ -26,6 +26,9 @@
   声明 HDR10；API 34+ 用当下显示模式，旧 API 是整屏能力。在创建、提交前、
   提交后均确认 producer dataspace 是 Android RGB full-range BT.2020
   PQ；不自行补标签。返回错误、SUBOPTIMAL 或 display epoch 变化即停。
+  Alpha always equals 1.0, and the graphics pass has no blending. Prefer OPAQUE,
+  otherwise require the real Surface to advertise INHERIT (Android WindowManager
+  governs composition). Do not change format, colorspace or evidence gates.
 - 保持 G8 单 worker、严格帧序、acquire fence 和每图像退役 fence；需要
   Vulkan 1.2、swapchain_maintenance1 与 swapchain_colorspace。
   不能把退役 fence/提交计数当实际显示。日志区分尝试、合格提交和无显示反馈。
@@ -68,7 +71,44 @@ Linux Intel ADL-N 两种不同的 10 位布局拆包等价；独立 float64
 
 全黑帧最大码 0，两亮帧最大码 668，仅编码量化结果。通过 WSI
 准入、源格式、capability/extent 和故障 epoch 单元测试。Android
-ARM64/x86_64 NDK API29 JNI 5 个入口、16 KiB LOAD 以及 Java/C
+ARM64/x86_64 NDK API29 JNI 6 个入口、16 KiB LOAD 以及 Java/C
 签名一致。**不是 Android ARMv7 映射输出验收**，索尼 A80K API31 的
 32 位环境不能借用独立灰阶探针的 ABI 成绩。Android/Honor WSI、
 面板、带音频文件播放、UI 切换和发布仍待专门验收。
+
+
+## Startup diagnostics (2026-12-16)
+
+1.3.0 set both setup and decode timing only **after** nativeStart returned.
+A failed report with HDR_OUTPUT_UNSUPPORTED, zero submitted frames and both
+fields null identifies the native startup umbrella code, not a frame rate or
+an HDR210 tone-mapping fault. That code covered the Vulkan instance/selected
+device, graph feature/allocation gates, exact Surface formats/caps, and initial
+dataspace verification. The Java UI HDR declaration failure had its own
+reason code; a race invalidating the epoch just before JNI still used -77.
+
+AOSP [Android WSI capabilities](https://android.googlesource.com/platform/frameworks/native/+/58bca588b79f339a2ae26f4348b88ac93084e038/vulkan/libvulkan/swapchain.cpp#1051)
+explicitly reports INHERIT only for window composition. Old PQ code rejected
+that even if the exact packed 10-bit + PQ pair was available. Accept only
+advertised OPAQUE or INHERIT now, with unchanged opaque pixel writes,
+render-fence safety, capabilities and dataspace checks. Honor's own earlier
+first failing gate was not observed, so a second gate may still block it.
+
+The versioned nativeOutputDiagnostic snapshot identifies the exact failing
+phase, optional VkResult, exact 10-bit/PQ pair count, selected alpha,
+available capability masks, extent, producer dataspace pre/post, and whether
+early native cleanup was confirmed. Instance extension mask bits 0..4 are
+KHR_surface, KHR_android_surface, KHR_get_surface_capabilities2,
+EXT_surface_maintenance1, EXT_swapchain_colorspace. Device mask bits 0..1
+are KHR_swapchain, EXT_swapchain_maintenance1. Numeric fields not measured
+are null in the app report. This wire contains no paths, raw GPU identity,
+frame timestamps or internal epoch values.
+
+On a dedicated booted x86_64 AVD, tests/query-avd.sh checks actual Android WSI
+capability bits and swapchain creation on an offscreen SurfaceTexture, plus the real display-false
+startup rejection via JNI without installing/signing anything. It cannot
+demonstrate Android HDR output or physical brightness. Observed API35 test:
+alpha mask 8; 67 pairs, one exact RGB10 + PQ pair; native swapchain accepted
+VkFormat 64, colorspace 1000104008, alpha=8; ANativeWindow format=43 and
+BT.2020/PQ dataspace 163971072. No queue present. The JNI display-false
+case exported only the appropriate rejection stage and did not load assets.

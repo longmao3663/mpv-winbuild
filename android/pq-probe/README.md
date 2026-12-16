@@ -16,7 +16,8 @@
    A2R10G10B10_UNORM_PACK32（58，低 10 位是 B），且
    VK_COLOR_SPACE_HDR10_ST2084_EXT（1000104008）。
    不把某一行的 10 位与另一行的 PQ 拼接；不接受 8 位、HLG、SDR 或未指定格式。
-3. 该诊断要求可复制目标、全不透明、能按屏幕逻辑顺序摆放图样的交换链。
+3. 该诊断要求可复制目标及能按屏幕逻辑顺序摆放图样的交换链；
+   每像素 alpha 为 1，平台若只支持 INHERIT 则遵循 Android 合成约定。
    WSI 建立后查 ANativeWindow_getBuffersDataSpace；必须已为
    ADATASPACE_BT2020_PQ（163971072，RGB full range），不自行补标签。
    提交前后再次检查。粗略能力不足、运行时获取不到证据、模式变化、窗口重建均停止；
