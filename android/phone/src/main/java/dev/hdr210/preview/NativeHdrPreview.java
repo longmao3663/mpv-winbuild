@@ -92,4 +92,5 @@ public final class NativeHdrPreview {
                                           boolean displayEpochValid);
     public static native int nativeFinish(long epoch, long ordinal);
     public static native int nativeStop(long epoch);
+    public static native long[] nativeOutputDiagnostic(long epoch);
 }

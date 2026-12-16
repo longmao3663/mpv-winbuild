@@ -14,7 +14,7 @@ MODES={
     "SDR": ("preview-pins.tsv","owner-hdr210-preview","libhdr210_preview.so","NativePreview",
             "60b83e2a4c07613ac7bdea9c87fa9392d5dde9900f063a7b9e9a5aba15181eb2"),
     "PQ": ("pq-preview-pins.tsv","owner-hdr210-pq-preview","libhdr210_hdrpreview.so","NativeHdrPreview",
-           "e615645795718b417b8ff023b1796a30757925d70e7afff2b2f9a5595aabad4f")
+           "887da45dd020099da3e1bb0f9295d3207b170eb27f8f368fc284788ebd2760ba")
 }
 
 def pins(name):
@@ -48,7 +48,7 @@ def inputs(cwd, nm, readelf):
         native=cwd/"jniLibs"/"arm64-v8a"/lib
         if native.is_symlink() or digest(native)!=sha:
             raise ValueError(f"{mode}: wrong pinned native build")
-        expected_sym={"Start","Stage","Commit","Finish","Stop"}|({"Metrics"} if mode=="SDR" else set())
+        expected_sym={"Start","Stage","Commit","Finish","Stop"}|({"Metrics"} if mode=="SDR" else {"OutputDiagnostic"})
         names=subprocess.check_output([nm,"-D","--defined-only",native],text=True)
         jni={x for x in (line.split()[-1] for line in names.splitlines()) if x.startswith("Java_")}
         if jni!={f"Java_dev_hdr210_preview_{symbol}_native{x}" for x in expected_sym}:

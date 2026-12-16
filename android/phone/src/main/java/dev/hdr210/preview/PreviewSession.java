@@ -35,10 +35,19 @@ final class PreviewSession {
         final long wallNs, activeNs, pausedNs, decodeActiveNs, setupNs, firstSubmitNs, commitSpanNs;
         final JavaTiming.Stat[] javaTiming;
         final NativeTiming nativeTiming;
+        final HdrOutputDiagnostic hdrDiagnostic;
         Result(PreviewOutput.Mode mode, End end, String code, int submitted, long ptsUs, boolean cleanup, int pauses,
                 int thermalBefore, int thermalAfter, long wallNs, long activeNs, long pausedNs,
                 long decodeActiveNs, long setupNs, long firstSubmitNs, long commitSpanNs,
                 JavaTiming.Stat[] javaTiming, NativeTiming nativeTiming) {
+            this(mode,end,code,submitted,ptsUs,cleanup,pauses,thermalBefore,thermalAfter,wallNs,activeNs,
+                pausedNs,decodeActiveNs,setupNs,firstSubmitNs,commitSpanNs,javaTiming,nativeTiming,
+                HdrOutputDiagnostic.unavailable("NOT_STARTED","not_read"));
+        }
+        Result(PreviewOutput.Mode mode, End end, String code, int submitted, long ptsUs, boolean cleanup, int pauses,
+                int thermalBefore, int thermalAfter, long wallNs, long activeNs, long pausedNs,
+                long decodeActiveNs, long setupNs, long firstSubmitNs, long commitSpanNs,
+                JavaTiming.Stat[] javaTiming, NativeTiming nativeTiming, HdrOutputDiagnostic hdrDiagnostic) {
             this.mode = mode;
             this.end = end;
             this.code = code;
@@ -57,6 +66,7 @@ final class PreviewSession {
             this.commitSpanNs = commitSpanNs;
             this.javaTiming = javaTiming;
             this.nativeTiming = nativeTiming;
+            this.hdrDiagnostic = hdrDiagnostic;
         }
     }
 
@@ -86,6 +96,7 @@ final class PreviewSession {
     private int submitted, packets;
     private long firstPts = -1, prevPts = -1;
     private boolean inputEos;
+    private String pqOperation="NOT_STARTED";
 
     private PreviewSession(Context context, Uri uri, Surface surface, PreviewOutput.Lease output, Listener callbacks) {
         this.context = context.getApplicationContext();
@@ -162,6 +173,7 @@ final class PreviewSession {
             codecStarted = true;
             alive();
             final String assets = engine.directory.getAbsolutePath();
+            if (output.mode.isPq()) pqOperation="START";
             renderRc("START", output.mode.isPq()
                     ? NativeHdrPreview.nativeStart(surface, assets, epoch, output.valid())
                     : NativePreview.nativeStart(surface, assets, epoch));
@@ -189,6 +201,14 @@ final class PreviewSession {
                 }
                 catch (RuntimeException | LinkageError e) { clean = false; }
             }
+            HdrOutputDiagnostic hdrDiagnostic=HdrOutputDiagnostic.unavailable(pqOperation,"not_read");
+            final boolean attemptedPq=output.mode.isPq() && !pqOperation.equals("NOT_STARTED");
+            if (attemptedPq) {
+                try { hdrDiagnostic=HdrOutputDiagnostic.parse(pqOperation,NativeHdrPreview.nativeOutputDiagnostic(epoch)); }
+                catch (UnsatisfiedLinkError old) { hdrDiagnostic=HdrOutputDiagnostic.unavailable(pqOperation,"older_library"); }
+                catch (RuntimeException | LinkageError bad) { hdrDiagnostic=HdrOutputDiagnostic.unavailable(pqOperation,"snapshot_failed"); }
+                if (!nativeStarted) clean &= hdrDiagnostic.safeCleanup(); // old ABI never proved early native cleanup
+            }
             if (decoder != null) {
                 if (codecStarted) try { decoder.stop(); } catch (RuntimeException e) { clean = false; }
                 try { decoder.release(); } catch (RuntimeException e) { clean = false; }
@@ -198,10 +218,12 @@ final class PreviewSession {
             LIVE.set(false);
             final String invalid = output.reason();
             End resultEnd = !clean || invalid != null ? End.FAILED : canceled.get() ? End.CANCELLED : end;
-            String resultCode = !clean ? "NATIVE_CLEANUP" : invalid != null ? invalid : canceled.get() ? "CANCELLED" : code;
+            final boolean keepPqFailure=attemptedPq && end==End.FAILED && !canceled.get();
+            String resultCode = !clean && !keepPqFailure ? "NATIVE_CLEANUP"
+                    : invalid != null ? invalid : canceled.get() ? "CANCELLED" : code;
             Result result = new Result(output.mode, resultEnd, resultCode, submitted, elapsedUs(), clean, gate.count(),
                     thermalBefore, thermalAfter, gate.wallNs(), gate.activeNs(), gate.pausedNs(),
-                    decodeActive, setupNs, timing.firstCommitWallNs(), timing.commitSpanNs(), timing.finish(), nativeTiming);
+                    decodeActive, setupNs, timing.firstCommitWallNs(), timing.commitSpanNs(), timing.finish(), nativeTiming,hdrDiagnostic);
             main.post(() -> callbacks.ended(result));
         }
     }
@@ -248,6 +270,7 @@ final class PreviewSession {
                 long commitAt = SystemClock.elapsedRealtimeNanos();
                 timing.add(JavaTiming.STAGE, commitAt-stageAt);
                 alive();
+                if (output.mode.isPq()) pqOperation="COMMIT";
                 renderRc("COMMIT", output.mode.isPq()
                         ? NativeHdrPreview.nativeCommit(epoch, submitted+1, interval, output.valid())
                         : NativePreview.nativeCommit(epoch, submitted+1, interval));
@@ -266,6 +289,7 @@ final class PreviewSession {
             if (eos) {
                 alive();
                 if (!inputEos || submitted == 0) throw new Failure("EMPTY_VIDEO");
+                if (output.mode.isPq()) pqOperation="FINISH";
                 renderRc("FINISH", output.mode.isPq() ? NativeHdrPreview.nativeFinish(epoch, submitted)
                         : NativePreview.nativeFinish(epoch, submitted));
                 return End.EOS;
@@ -322,6 +346,7 @@ final class PreviewSession {
                 strides[i*2] = row;
                 strides[i*2+1] = pixel;
             }
+            if (output.mode.isPq()) pqOperation="STAGE";
             final int rc = output.mode.isPq()
                     ? NativeHdrPreview.nativeStage(epoch, ordinal, pts, image.getFormat(), image.getWidth(),
                         image.getHeight(), crop.left, crop.top, crop.right, crop.bottom, buffers[0], buffers[1], buffers[2], strides)

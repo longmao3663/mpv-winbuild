@@ -98,4 +98,56 @@ public class PreviewReportTest {
         assertTrue(noOutput.summary().contains("没有改走 SDR"));
     }
 
+    @Test public void pqStartupDiagnosticExportsStageButNeverFabricatesPresentation() throws Exception {
+        long[] v = new long[25];
+        java.util.Arrays.fill(v,-1);
+        v[0]=1; v[1]=17; v[2]=7; v[3]=Integer.MIN_VALUE; v[4]=31; v[5]=3; v[6]=1;
+        v[7]=18; v[8]=1; v[11]=8; v[13]=16; v[14]=1; v[15]=384; v[16]=216; v[22]=2;
+        HdrOutputDiagnostic d=HdrOutputDiagnostic.parse("START",v);
+        assertTrue(d.safeCleanup());
+        assertTrue(d.shortText().contains("alpha=8"));
+        PreviewSession.Result base=report(NativeTiming.unavailable("not_read"),0,PreviewSession.End.FAILED,"HDR_OUTPUT_UNSUPPORTED");
+        PreviewSession.Result failed=new PreviewSession.Result(PreviewOutput.Mode.PQ,base.end,base.code,0,0,true,0,0,0,
+                base.wallNs,base.activeNs,0,-1,-1,-1,-1,new JavaTiming().finish(),base.nativeTiming,d);
+        JSONObject j=new JSONObject(new PreviewReport(failed).json());
+        JSONObject info=j.getJSONObject("hdr_output_diagnostic");
+        assertEquals("HDR_OUTPUT_UNSUPPORTED",j.getString("failure_code"));
+        assertTrue(j.isNull("confirmed_window_submission") && j.isNull("setup_ns"));
+        assertEquals("START",info.getString("native_operation"));
+        assertEquals("SURFACE_CAPS",info.getString("stage"));
+        assertEquals("BAD_SURFACE_CAPS",info.getString("reason"));
+        assertEquals(8,info.getInt("supported_composite_alpha_mask"));
+        assertEquals("confirmed",info.getString("native_cleanup"));
+        assertTrue(info.isNull("vk_result") && info.isNull("selected_composite_alpha"));
+        assertFalse(info.has("path") || info.has("device_id") || info.has("epoch"));
+
+        v[1]=19; v[2]=9; v[17]=0; v[22]=3;
+        HdrOutputDiagnostic ds=HdrOutputDiagnostic.parse("START",v);
+        assertTrue(ds.knownCleanup());
+        assertFalse(ds.safeCleanup());
+        assertEquals(0,ds.json().getInt("producer_dataspace_created"));
+        assertEquals("BAD_LAYER_DATASPACE",ds.json().getString("reason"));
+        assertEquals("BAD_SURFACE_CAPS",d.json().getString("reason")); // read-only snapshot
+    }
+
+    @Test public void pqDiagnosticRejectsCorruptWiresAndOldLibHasNoCleanupProof() throws Exception {
+        long[] v = new long[25];
+        java.util.Arrays.fill(v,-1);
+        v[0]=1; v[1]=4; v[3]=Integer.MIN_VALUE; v[4]=15; v[22]=2;
+        HdrOutputDiagnostic good=HdrOutputDiagnostic.parse("START",v);
+        assertEquals("INSTANCE_EXTENSIONS",good.json().getString("stage"));
+        assertTrue(good.shortText().contains("mask=15"));
+        for (int[] bad : new int[][]{{0,2},{1,99},{2,99},{4,32},{12,4},{22,0},{24,2}}) {
+            long[] next=v.clone(); next[bad[0]]=bad[1];
+            HdrOutputDiagnostic invalid=HdrOutputDiagnostic.parse("START",next);
+            assertFalse(invalid.knownCleanup());
+            assertEquals("invalid_wire",invalid.json().getString("status"));
+            assertFalse(invalid.json().has("stage"));
+        }
+        HdrOutputDiagnostic old=HdrOutputDiagnostic.unavailable("START","older_library");
+        assertFalse(old.safeCleanup());
+        assertEquals("older_library",old.json().getString("status"));
+        assertFalse(old.json().has("stage"));
+    }
+
 }

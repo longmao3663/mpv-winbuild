@@ -7,8 +7,8 @@ android {
         applicationId 'dev.hdr210.phone.preview.dual'
         minSdk 26
         targetSdk 35
-        versionCode 103
-        versionName '1.3.0-hdr210-dual-output'
+        versionCode 104
+        versionName '1.3.1-pq-diagnostics'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

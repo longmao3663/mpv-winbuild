@@ -38,6 +38,7 @@ final class PreviewReport {
         if (data.mode.isPq()) s += data.submitted > 0
                 ? "\nBT.2020/PQ 10 位窗口已提交；400 nit 是试验参考，不是面板实测"
                 : "\n未确认 PQ 提交；没有改走 SDR";
+        if (data.mode.isPq()) s += "\n" + data.hdrDiagnostic.shortText();
         if (data.thermalBefore >= 0 && data.thermalAfter >= 0) {
             s += "\n热状态 " + data.thermalBefore + " → " + data.thermalAfter + "（Android 枚举）";
         }
@@ -82,6 +83,7 @@ final class PreviewReport {
                     .put("first_to_last_submit_ns",nsValue(data.commitSpanNs))
                     .put("continuous_submit_fps",rateValue(submitFps())).put("thermal_before",nsValue(data.thermalBefore))
                     .put("thermal_after",nsValue(data.thermalAfter)).put("java_stage_warmup_excluded", JavaTiming.WARMUP);
+            if (data.mode.isPq()) j.put("hdr_output_diagnostic",data.hdrDiagnostic.json());
             JSONObject javaStages = new JSONObject();
             for (int i = 0; i < JavaTiming.STAGES.length; i++) {
                 JavaTiming.Stat k = data.javaTiming[i];

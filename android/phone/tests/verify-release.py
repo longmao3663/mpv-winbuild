@@ -62,7 +62,7 @@ with tempfile.TemporaryDirectory() as temp:
                          b"android.intent.action.OPEN_DOCUMENT", b"android.intent.action.CREATE_DOCUMENT",
                          b"Ldev/hdr210/phone/TrackMenu;", b"Ldev/hdr210/phone/Library;",
                          b"Ldev/hdr210/preview/PreviewActivity;", b"Ldev/hdr210/preview/NativePreview;",
-                         b"Ldev/hdr210/preview/NativeHdrPreview;", b"384x216_BT2020_PQ_400nit_preview",
+                         b"Ldev/hdr210/preview/NativeHdrPreview;", b"nativeOutputDiagnostic", b"384x216_BT2020_PQ_400nit_preview",
                          b"nativeMetrics", b"action.CREATE_DOCUMENT"):
             require(expected in dex, f"missing {expected}")
         pins = "META-INF/hdr210/preview-pins.tsv"

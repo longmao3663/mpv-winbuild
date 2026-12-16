@@ -1,4 +1,4 @@
-# 映潮 HDR210 测试 · 手机版 1.3.0-hdr210-dual-output
+# 映潮 HDR210 测试 · 手机版 1.3.1-pq-diagnostics
 
 独立包名 `dev.hdr210.phone.preview.dual`，Android 8.0（API 26）以上。与正式手机基线、手机/TV 探针及 G7/G8 分开安装，
 不继承测试证书，不携带它们的原生库、着色器或配置。使用现有项目的 Media3 1.6.1，

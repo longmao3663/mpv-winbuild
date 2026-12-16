@@ -17,6 +17,7 @@ public final class AndroidOutputContract {
         require(PixelFormat.class.getField("RGBA_1010102").getInt(null)==PixelFormat.RGBA_1010102);
         require(Modifier.isNative(NativeHdrPreview.class.getDeclaredMethod("nativeStart",
                 Surface.class,String.class,long.class,boolean.class).getModifiers()));
+        require(NativeHdrPreview.class.getDeclaredMethod("nativeOutputDiagnostic",long.class).getReturnType()==long[].class);
         require(Modifier.isNative(NativePreview.class.getDeclaredMethod("nativeMetrics",long.class).getModifiers()));
         require(NativeHdrPreview.OUTPUT_WIDTH==384 && NativeHdrPreview.OUTPUT_HEIGHT==216);
         require(!NativeHdrPreview.tryLoad()); // Clean source build ships no private engines.

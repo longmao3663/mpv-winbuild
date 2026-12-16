@@ -56,7 +56,7 @@ JVM 测试走真正的应用内入口，检查实验 Activity 非导出、无引
 | assets/owner-hdr210-preview/ | preview-pins.tsv 精确 25 个文件；G8 M4 SDR 与现有 WSI，不复制候选副本的额外资产 |
 | jniLibs/arm64-v8a/libhdr210_preview.so | hdr210-gpu g8-preview-telemetry-local 690e477 的 ARM64 基准遥测版，6 个 JNI 入口 |
 | assets/owner-hdr210-pq-preview/ | pq-preview-pins.tsv 精确 25 个文件；FP16 linear-wide、linear identity、PQ WSI shader；排除未被实验图加载的原始 MOTION_30A6BEE4B57F965E.spv |
-| jniLibs/arm64-v8a/libhdr210_hdrpreview.so | mpv-winbuild lab/android-pq-probe 6bd522e，映射图 cb113f8 / G8 260c7c7，按 android/pq-output/run-g8-local.sh 重现，5 个 JNI 入口 |
+| jniLibs/arm64-v8a/libhdr210_hdrpreview.so | mpv-winbuild lab/android-pq-probe 4a8baec，映射图 cb113f8 / G8 260c7c7，按 android/pq-output/run-g8-local.sh 重现，6 个 JNI 入口 |
 
 两个目录的运行时 pin 一定分开，应用逐个校验字节长度、SHA-256 并分开复制到私有临时缓存；不会去另一目录找可用模块。
 新应用包名不覆盖先前版本，不用调试 keystore。Gradle 保留本地验收用原生库字节，构建前后可用下列只读校验：
@@ -90,3 +90,22 @@ JVM 测试走真正的应用内入口，检查实验 Activity 非导出、无引
   即使有反馈，也不等于面板物理刷新状态、亮度或 HDR 成像。
 - 完成或停止后可保存本次 JSON；缺失值是 null。不含片名、时间戳原点、文件路径、设备标识、字幕、账号、
   端点或原始异常，不自动上传。转交时单独说明是否 12 秒上限、真片尾或中途停止。
+
+
+## 1.3.1 · 荣耀实机初始化失败如何定位
+
+已知 1.3.0 的 HDR_OUTPUT_UNSUPPORTED + setup/decode 时间为空表示
+nativeStart 未通过，不能据此判定是首帧解码失败、DTM 慢或设备不支持 HDR10。
+系统播放正常也不保证自定义 Vulkan 窗口支持对应格式。
+
+修正 Android 合成兼容性：当实际 Surface 只报告 INHERIT 时使用该模式；
+图样仍全像素 alpha=1。严格保留真实 10 位 RGB + BT.2020/PQ 格式对、producer
+dataspace、图像格式、维护 fence 条件，失败不会切换 SDR。该修正经过
+Android 15 模拟器真实交换链创建和 dataspace 检查，未验证荣耀上屏。
+
+在「播放实验室」→「自选片源」→「HDR210 → HDR PQ」用相同 1080p HDR10 文件复测。
+若仍失败，可点「查看并保存测试报告」，给出 hdr_output_diagnostic 段即可。
+它区分实例/设备扩展、统一队列、HDR 映射图格式、Surface 格式对与合成能力、
+交换链、dataspace 和提交等阶段，含必要的 VkResult/数值，不包括片名、路径、
+设备标识或其他内容。显示器否决且未开始 JNI 时，页面直接显示 HDR10 闸门结果。
+旧引擎未提供明细时不要把原有 cleanup=true 误当作原生启动清理确认。
