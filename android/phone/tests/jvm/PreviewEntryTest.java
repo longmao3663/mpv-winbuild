@@ -75,4 +75,22 @@ public class PreviewEntryTest {
             assertTrue(a.isFinishing());
         }
     }
+
+    @Test public void outputModesRemainDistinctAndSystemOptionSurvivesNoBundle() {
+        try(ActivityController<PreviewActivity> app=Robolectric.buildActivity(PreviewActivity.class).setup()) {
+            PreviewActivity a = app.get();
+            View page = a.getWindow().getDecorView();
+            assertNotNull(find(page,"HDR210 → SDR"));
+            View pending = find(page,"HDR210 → HDR PQ：尚未启用");
+            assertNotNull(pending);
+            assertFalse(pending.isClickable());
+            assertNotNull(find(page,"HDR10 PQ"));
+            assertEquals(View.GONE,find(page,"查看并保存测试报告").getVisibility());
+            click(page,"系统播放 · SDR / HDR 由系统决定");
+            assertTrue(a.isFinishing());
+            assertEquals(PreviewActivity.PICK_IN_SYSTEM_PLAYER,shadowOf(a).getResultCode());
+            assertNull(shadowOf(a).getResultIntent());
+        }
+    }
+
 }

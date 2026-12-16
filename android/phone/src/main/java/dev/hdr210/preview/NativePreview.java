@@ -14,6 +14,8 @@ final class NativePreview {
                                   ByteBuffer y, ByteBuffer cb, ByteBuffer cr, int[] stride6);
     static native int nativeCommit(long epoch, long ordinal, long durationUs);
     static native int nativeFinish(long epoch, long ordinal);
+    /** Optional v1 readout; older validated rendering libs do not export it. */
+    static native long[] nativeMetrics(long epoch);
     static native int nativeStop(long epoch);
 
     private NativePreview() {}

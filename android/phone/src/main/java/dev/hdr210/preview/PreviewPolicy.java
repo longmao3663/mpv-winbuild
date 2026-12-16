@@ -3,7 +3,7 @@ package dev.hdr210.preview;
 /** Strict format and bounded prefix only, separate from Media3 playback. Plain JVM testable. */
 final class PreviewPolicy {
     static final int WIDTH = 1920, HEIGHT = 1080, VIEW_W = 384, VIEW_H = 216;
-    static final long LENGTH_US = 12_000_000L, MAX_WALL_MS = 120_000L, STALL_MS = 5_000L;
+    static final long LENGTH_US = 12_000_000L, MAX_ACTIVE_MS = 120_000L, STALL_MS = 5_000L;
     static final int MAX_INPUT_AUS = 512, MAX_SAMPLE = 16 * 1024 * 1024;
     static final int MAX_RENDERED = 293; // resource guard, not a witness/pinned frame count
     static final long MAX_ABSOLUTE_PTS = 365L * 24 * 3600 * 1_000_000L;

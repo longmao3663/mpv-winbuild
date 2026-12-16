@@ -11,6 +11,7 @@ import android.net.Uri;
 import android.os.CancellationSignal;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.view.Surface;
 
@@ -29,17 +30,37 @@ final class PreviewSession {
         final int submitted;
         final long ptsUs;
         final boolean cleanup;
-        Result(End end, String code, int submitted, long ptsUs, boolean cleanup) {
+        final int pauses, thermalBefore, thermalAfter;
+        final long wallNs, activeNs, pausedNs, decodeActiveNs, setupNs, firstSubmitNs, commitSpanNs;
+        final JavaTiming.Stat[] javaTiming;
+        final NativeTiming nativeTiming;
+        Result(End end, String code, int submitted, long ptsUs, boolean cleanup, int pauses,
+                int thermalBefore, int thermalAfter, long wallNs, long activeNs, long pausedNs,
+                long decodeActiveNs, long setupNs, long firstSubmitNs, long commitSpanNs,
+                JavaTiming.Stat[] javaTiming, NativeTiming nativeTiming) {
             this.end = end;
             this.code = code;
             this.submitted = submitted;
             this.ptsUs = ptsUs;
             this.cleanup = cleanup;
+            this.pauses = pauses;
+            this.thermalBefore = thermalBefore;
+            this.thermalAfter = thermalAfter;
+            this.wallNs = wallNs;
+            this.activeNs = activeNs;
+            this.pausedNs = pausedNs;
+            this.decodeActiveNs = decodeActiveNs;
+            this.setupNs = setupNs;
+            this.firstSubmitNs = firstSubmitNs;
+            this.commitSpanNs = commitSpanNs;
+            this.javaTiming = javaTiming;
+            this.nativeTiming = nativeTiming;
         }
     }
 
     interface Listener {
         void progress(int submitted, long mediaElapsedUs);
+        void pauseChanged();
         void ended(Result result);
     }
 
@@ -53,10 +74,14 @@ final class PreviewSession {
     private final Uri uri;
     private final Surface surface;
     private final long epoch = SEQUENCE.incrementAndGet();
-    private final long began = SystemClock.elapsedRealtime();
+    private final PauseGate gate = new PauseGate(SystemClock::elapsedRealtimeNanos, canceled);
     private final Cadence cadence = new Cadence();
+    private final JavaTiming timing = new JavaTiming();
+    // Reuse arrays but never retain an Image-owned buffer past nativeStage.
+    private final ByteBuffer[] buffers = new ByteBuffer[3];
+    private final int[] strides = new int[6];
     private int submitted, packets;
-    private long prevPts = -1;
+    private long firstPts = -1, prevPts = -1;
     private boolean inputEos;
 
     private PreviewSession(Context context, Uri uri, Surface surface, Listener callbacks) {
@@ -80,8 +105,13 @@ final class PreviewSession {
         }
     }
 
+    PauseGate.State pauseState() { return gate.state(); }
+    long activeNs() { return gate.activeNs(); }
+    long wallNs() { return gate.wallNs(); }
+    void togglePause() { gate.toggle(); }
+
     void cancel() {
-        if (!canceled.compareAndSet(false, true)) return;
+        if (!gate.cancel()) return;
         // A DocumentsProvider may make cancellation a binder call. Never wait on the UI thread.
         new Thread(() -> { try { signal.cancel(); } catch (RuntimeException ignored) {} },
                 "hdr210-preview-cancel").start();
@@ -90,7 +120,7 @@ final class PreviewSession {
     private void alive() throws Failure {
         if (canceled.get()) throw new Failure("CANCELLED");
         if (!surface.isValid()) throw new Failure("SURFACE_LOST");
-        if (SystemClock.elapsedRealtime()-began >= MAX_WALL_MS) throw new Failure("WALL_TIMEOUT");
+        if (gate.activeNs() >= MAX_ACTIVE_MS*1_000_000L) throw new Failure("WALL_TIMEOUT");
     }
 
     @RequiresApi(33)
@@ -101,6 +131,9 @@ final class PreviewSession {
         boolean nativeStarted = false, codecStarted = false, clean = true;
         End end = End.FAILED;
         String code = "ENGINE_FAILURE";
+        int thermalBefore = thermal(), thermalAfter = -1;
+        long setupNs = -1, decodeStart = -1, decodeActive = -1;
+        NativeTiming nativeTiming = NativeTiming.unavailable("not_read");
         try {
             alive();
             input = PreviewSource.open(context, uri, signal);
@@ -115,6 +148,8 @@ final class PreviewSession {
             alive();
             rc("START", NativePreview.nativeStart(surface, engine.directory.getAbsolutePath(), epoch));
             nativeStarted = true;
+            setupNs = gate.wallNs();
+            decodeStart = gate.activeNs();
             end = decode(decoder, input);
             code = end.name();
         } catch (Failure bad) {
@@ -125,7 +160,11 @@ final class PreviewSession {
         } catch (RuntimeException | LinkageError bad) {
             code = "ENGINE_FAILURE";
         } finally {
+            if (decodeStart >= 0) decodeActive = Math.max(0,gate.activeNs()-decodeStart);
+            thermalAfter = thermal();
             if (nativeStarted) {
+                // A successful prefix limit is measurable but never fabricates nativeFinish/EOS.
+                if (submitted > 0 && !canceled.get() && surface.isValid()) nativeTiming = snapshot();
                 try { clean = NativePreview.nativeStop(epoch) == 0; }
                 catch (RuntimeException | LinkageError e) { clean = false; }
             }
@@ -138,7 +177,9 @@ final class PreviewSession {
             LIVE.set(false);
             End resultEnd = !clean ? End.FAILED : canceled.get() ? End.CANCELLED : end;
             String resultCode = !clean ? "NATIVE_CLEANUP" : canceled.get() ? "CANCELLED" : code;
-            Result result = new Result(resultEnd, resultCode, submitted, elapsedUs(), clean);
+            Result result = new Result(resultEnd, resultCode, submitted, elapsedUs(), clean, gate.count(),
+                    thermalBefore, thermalAfter, gate.wallNs(), gate.activeNs(), gate.pausedNs(),
+                    decodeActive, setupNs, timing.firstCommitWallNs(), timing.commitSpanNs(), timing.finish(), nativeTiming);
             main.post(() -> callbacks.ended(result));
         }
     }
@@ -146,23 +187,27 @@ final class PreviewSession {
     @RequiresApi(33)
     private End decode(MediaCodec codec, PreviewSource source) throws Failure {
         MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
-        long lastOutput = SystemClock.elapsedRealtime();
+        long lastOutput = gate.activeNs();
         for (;;) {
+            gate.boundary(surface::isValid, () -> main.post(callbacks::pauseChanged));
             alive();
-            if (SystemClock.elapsedRealtime() - lastOutput > STALL_MS) throw new Failure("NO_OUTPUT");
+            if (gate.activeNs() - lastOutput > STALL_MS*1_000_000L) throw new Failure("NO_OUTPUT");
             if (!inputEos) queue(codec, source.extractor);
+            long pollAt = SystemClock.elapsedRealtimeNanos();
             int ix = codec.dequeueOutputBuffer(info, 12_000);
+            timing.add(JavaTiming.OUTPUT_WAIT, SystemClock.elapsedRealtimeNanos()-pollAt);
             if (ix == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                 PreviewSource.color(codec.getOutputFormat(), false);
                 continue;
             }
             if (ix < 0) continue;
-            lastOutput = SystemClock.elapsedRealtime();
+            lastOutput = gate.activeNs();
             boolean eos = (info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
             boolean frame = (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && (!eos || info.size > 0);
             long pts = info.presentationTimeUs;
             long interval = 0;
             boolean limit = false;
+            long stageAt = SystemClock.elapsedRealtimeNanos();
             try {
                 if (frame) {
                     alive();
@@ -178,16 +223,21 @@ final class PreviewSession {
             }
             if (limit) return End.LIMIT;
             if (frame) {
+                long commitAt = SystemClock.elapsedRealtimeNanos();
+                timing.add(JavaTiming.STAGE, commitAt-stageAt);
                 alive();
                 rc("COMMIT", NativePreview.nativeCommit(epoch, submitted+1, interval));
+                timing.add(JavaTiming.COMMIT, SystemClock.elapsedRealtimeNanos()-commitAt);
                 prevPts = pts;
+                if (submitted == 0) firstPts = pts;
                 final int each = ++submitted;
+                timing.committed(each,gate.wallNs(),gate.activeNs());
                 if (each == 1 || each % 6 == 0) {
                     long elapsed = elapsedUs();
                     main.post(() -> { if (!canceled.get()) callbacks.progress(each, elapsed); });
                 }
                 // Native execution is not decoder wait time and the preview is deliberately unpaced.
-                lastOutput = SystemClock.elapsedRealtime();
+                lastOutput = gate.activeNs();
             }
             if (eos) {
                 alive();
@@ -200,11 +250,15 @@ final class PreviewSession {
 
     @RequiresApi(33)
     private void queue(MediaCodec codec, MediaExtractor extractor) throws Failure {
+        long pollAt = SystemClock.elapsedRealtimeNanos();
         int index = codec.dequeueInputBuffer(8_000);
+        timing.add(JavaTiming.INPUT_WAIT,SystemClock.elapsedRealtimeNanos()-pollAt);
         if (index < 0) return;
+        long readAt = SystemClock.elapsedRealtimeNanos();
         if (extractor.getSampleTrackIndex() < 0) {
             codec.queueInputBuffer(index, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
             inputEos = true;
+            timing.add(JavaTiming.READ_QUEUE,SystemClock.elapsedRealtimeNanos()-readAt);
             return;
         }
         if (++packets > MAX_INPUT_AUS) throw new Failure("SAMPLE_LIMIT");
@@ -222,6 +276,7 @@ final class PreviewSession {
         if (length != size) throw new Failure("SAMPLE_LIMIT");
         codec.queueInputBuffer(index, 0, length, pts, 0);
         extractor.advance();
+        timing.add(JavaTiming.READ_QUEUE,SystemClock.elapsedRealtimeNanos()-readAt);
     }
 
     @RequiresApi(33)
@@ -232,19 +287,36 @@ final class PreviewSession {
                 || crop.right > image.getWidth() || crop.bottom > image.getHeight()) throw new Failure("P010_OUTPUT");
         Image.Plane[] planes = image.getPlanes();
         if (planes == null || planes.length != 3) throw new Failure("P010_PLANES");
-        ByteBuffer[] buffers = new ByteBuffer[3];
-        int[] stride = new int[6];
-        for (int i = 0; i < planes.length; i++) {
-            ByteBuffer raw = planes[i].getBuffer();
-            int pixel = planes[i].getPixelStride(), row = planes[i].getRowStride();
-            if (raw == null || !raw.isDirect() || pixel != (i == 0 ? 2 : 4)) throw new Failure("P010_PLANES");
-            plane(row, pixel, i == 0 ? WIDTH : WIDTH/2, i == 0 ? HEIGHT : HEIGHT/2, raw.remaining());
-            buffers[i] = raw.slice();
-            stride[i*2] = row;
-            stride[i*2+1] = pixel;
+        try {
+            for (int i = 0; i < planes.length; i++) {
+                ByteBuffer raw = planes[i].getBuffer();
+                int pixel = planes[i].getPixelStride(), row = planes[i].getRowStride();
+                if (raw == null || !raw.isDirect() || pixel != (i == 0 ? 2 : 4)) throw new Failure("P010_PLANES");
+                plane(row, pixel, i == 0 ? WIDTH : WIDTH/2, i == 0 ? HEIGHT : HEIGHT/2, raw.remaining());
+                buffers[i] = raw.slice();
+                strides[i*2] = row;
+                strides[i*2+1] = pixel;
+            }
+            rc("STAGE", NativePreview.nativeStage(epoch, ordinal, pts, image.getFormat(), image.getWidth(),
+                    image.getHeight(), crop.left, crop.top, crop.right, crop.bottom,
+                    buffers[0], buffers[1], buffers[2], strides));
+        } finally {
+            java.util.Arrays.fill(buffers, null);
         }
-        rc("STAGE", NativePreview.nativeStage(epoch, ordinal, pts, image.getFormat(), image.getWidth(), image.getHeight(),
-                crop.left, crop.top, crop.right, crop.bottom, buffers[0], buffers[1], buffers[2], stride));
+    }
+
+    private NativeTiming snapshot() {
+        try { return NativeTiming.from(NativePreview.nativeMetrics(epoch),submitted,firstPts,prevPts); }
+        catch (UnsatisfiedLinkError absent) { return NativeTiming.unavailable("older_library"); }
+        catch (RuntimeException | LinkageError bad) { return NativeTiming.unavailable("snapshot_failed"); }
+    }
+
+    @RequiresApi(29)
+    private int thermal() {
+        try {
+            PowerManager manager = context.getSystemService(PowerManager.class);
+            return manager != null ? manager.getCurrentThermalStatus() : -1;
+        } catch (RuntimeException absent) { return -1; }
     }
 
     private long elapsedUs() { return cadence.elapsedAt(prevPts); }

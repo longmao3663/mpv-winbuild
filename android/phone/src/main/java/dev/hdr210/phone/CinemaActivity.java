@@ -235,6 +235,10 @@ public final class CinemaActivity extends Activity implements PlayerUi.Actions {
         super.onActivityResult(request, result, data);
         if (request != pending) return;
         pending = 0;
+        if (request == PREVIEW && result == PreviewActivity.PICK_IN_SYSTEM_PLAYER) {
+            pick(OPEN);
+            return;
+        }
         Uri uri = data == null ? null : data.getData();
         if (result == RESULT_OK && Library.content(uri)) {
             if (request == OPEN) {
