@@ -1,0 +1,20 @@
+package dev.hdr210.preview;
+
+import android.view.Surface;
+
+import java.nio.ByteBuffer;
+
+/** Separate from G7/G8 JNI. All operations must run on the same owning worker. */
+final class NativePreview {
+    static void load() { System.loadLibrary("hdr210_preview"); }
+
+    static native int nativeStart(Surface surface, String assetsDir, long epoch);
+    static native int nativeStage(long epoch, long ordinal, long ptsUs, int imageFormat, int imageW,
+                                  int imageH, int cropLeft, int cropTop, int cropRight, int cropBottom,
+                                  ByteBuffer y, ByteBuffer cb, ByteBuffer cr, int[] stride6);
+    static native int nativeCommit(long epoch, long ordinal, long durationUs);
+    static native int nativeFinish(long epoch, long ordinal);
+    static native int nativeStop(long epoch);
+
+    private NativePreview() {}
+}

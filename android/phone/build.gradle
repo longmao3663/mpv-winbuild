@@ -4,11 +4,11 @@ android {
     namespace 'dev.hdr210.phone'
     compileSdk 35
     defaultConfig {
-        applicationId 'dev.hdr210.phone'
+        applicationId 'dev.hdr210.phone.preview'
         minSdk 26
         targetSdk 35
-        versionCode 1
-        versionName '1.0.0-local'
+        versionCode 101
+        versionName '1.1.0-hdr210-preview'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

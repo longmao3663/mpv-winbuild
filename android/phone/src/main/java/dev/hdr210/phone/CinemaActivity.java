@@ -18,6 +18,8 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.widget.Toast;
 
+import dev.hdr210.preview.PreviewActivity;
+
 import androidx.annotation.OptIn;
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
@@ -47,7 +49,7 @@ import static dev.hdr210.phone.PlaybackPolicy.*;
 
 @OptIn(markerClass = UnstableApi.class)
 public final class CinemaActivity extends Activity implements PlayerUi.Actions {
-    private static final int OPEN = 101, SUBTITLE = 102, EXPORT = 103;
+    private static final int OPEN = 101, SUBTITLE = 102, EXPORT = 103, PREVIEW = 104;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private Ui ui;
@@ -243,6 +245,8 @@ public final class CinemaActivity extends Activity implements PlayerUi.Actions {
                 loadSubtitle(uri);
             } else if (request == EXPORT && pendingReport != null) {
                 writeReport(uri, pendingReport);
+            } else if (request == PREVIEW) {
+                select(uri.toString(), library.find(uri.toString()) != null);
             }
         } else if (result == RESULT_OK) toast("无法访问该文件，请重新选择。");
         pendingReport = null;
@@ -567,6 +571,8 @@ public final class CinemaActivity extends Activity implements PlayerUi.Actions {
                 () -> select(TEST_SDR, false));
         sheet.option("02   HDR10 灰阶", "6 秒 · HEVC Main10 / BT.2020 / PQ，无声。用于解码检查，不做亮度校准。",
                 () -> select(TEST_PQ, false));
+        sheet.option("03   自选片源 · HDR210 实验预览", "仅 1080p 23.976/24p HDR10 → 低分辨率 SDR，无声、可退出",
+                () -> launchPicker(PREVIEW, new Intent(this, PreviewActivity.class)));
         sheet.note("下列工具需单独安装，仅使用其自带的 1080p 测试片。不会发送当前影片。");
         external(sheet, "G7", "dev.hdr210.stream1080");
         external(sheet, "G8", "dev.hdr210.g8motion");

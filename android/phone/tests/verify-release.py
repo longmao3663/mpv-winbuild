@@ -60,8 +60,12 @@ with tempfile.TemporaryDirectory() as temp:
         for expected in (b"Ldev/hdr210/phone/CinemaActivity;", b"Ldev/hdr210/phone/SessionReport;",
                          b"Landroidx/media3/exoplayer/ExoPlayer;", b"setVideoSurfaceView",
                          b"android.intent.action.OPEN_DOCUMENT", b"android.intent.action.CREATE_DOCUMENT",
-                         b"Ldev/hdr210/phone/TrackMenu;", b"Ldev/hdr210/phone/Library;"):
+                         b"Ldev/hdr210/phone/TrackMenu;", b"Ldev/hdr210/phone/Library;",
+                         b"Ldev/hdr210/preview/PreviewActivity;", b"Ldev/hdr210/preview/NativePreview;"):
             require(expected in dex, f"missing {expected}")
+        pins = "META-INF/hdr210/preview-pins.tsv"
+        require(z.read(pins) == (here/"src/main/resources"/pins).read_bytes(), "immutable preview pins")
+        require(len(z.read(pins).splitlines()) == 25, "exact runtime manifest pins")
         for n in ("av-test.mp4", "pq-test.mp4"):
             data = z.read("assets/" + n)
             require(data == (here/"src/main/assets"/n).read_bytes(), f"asset changed: {n}")
@@ -69,12 +73,16 @@ with tempfile.TemporaryDirectory() as temp:
             path.write_bytes(data)
             verify_media(path)
 badging = run(bt/"aapt2","dump","badging",apk).decode()
-require("package: name='dev.hdr210.phone'" in badging and
+require("package: name='dev.hdr210.phone.preview'" in badging and
         "launchable-activity: name='dev.hdr210.phone.CinemaActivity'" in badging and
         "minSdkVersion:'26'" in badging and "targetSdkVersion:'35'" in badging, "launch or SDK")
 tree = run(bt/"aapt2","dump","xmltree",apk,"--file","AndroidManifest.xml").decode()
 require("uses-permission" not in tree and "debuggable" not in tree and "E: service" not in tree
-        and "E: receiver" not in tree and "E: provider" not in tree and tree.count("E: activity ") == 1, "surface area")
+        and "E: receiver" not in tree and "E: provider" not in tree and tree.count("E: activity ") == 2, "surface area")
+activity_blocks = tree.split("E: activity ")[1:]
+private_activity = next(block for block in activity_blocks if '"dev.hdr210.preview.PreviewActivity"' in block)
+require(re.search(r":exported\([^)]+\)=false", private_activity) and
+        "E: intent-filter" not in private_activity, "preview must not be exported")
 for word in ("dev.hdr210.stream1080","dev.hdr210.g8motion","android.intent.action.VIEW",
         "android.intent.action.MAIN","android.intent.category.LAUNCHER",'"content"', '"video/*"'):
     require(word in tree, f"missing {word}")
@@ -83,5 +91,5 @@ run(bt/"zipalign", "-c","4",apk)
 unsigned = subprocess.run([bt/"apksigner","verify",apk],stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
 require(unsigned.returncode != 0 and b"Missing META-INF/MANIFEST.MF" in unsigned.stdout and
         b"APK Sig Block 42" not in apk.read_bytes(), "expected unsigned APK")
-print("PASS APK: alignment, entry, API26→35, 0 permissions, 2 exact fixtures, no JNI or signing block")
+print("PASS APK: alignment, entry, API26→35, 0 permissions, private preview, 2 exact fixtures, no JNI, no protected assets, no signing block")
 print(f"{apk.name} {apk.stat().st_size} B SHA-256 {hashlib.sha256(apk.read_bytes()).hexdigest()}")
