@@ -166,7 +166,7 @@ public final class CinemaActivity extends Activity implements PlayerUi.Actions {
     @SuppressWarnings("deprecation")
     private void immersive(boolean enabled) {
         if (Build.VERSION.SDK_INT >= 30) {
-            WindowInsetsController bars = getWindow().getInsetsController();
+            WindowInsetsController bars = getWindow().getDecorView().getWindowInsetsController();
             if (bars == null) return;
             bars.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
             if (enabled) bars.hide(WindowInsets.Type.systemBars());
@@ -179,10 +179,10 @@ public final class CinemaActivity extends Activity implements PlayerUi.Actions {
     }
 
     private void renderHome() {
-        immersive(false);
         setContentView(ui.home(library, () -> pick(OPEN), this::lab, e -> select(e.uri, true),
                 e -> confirm("移除这条观看记录？", () -> { library.forget(e); renderHome(); }),
                 () -> confirm("清空最近观看？", () -> { library.clear(); renderHome(); })));
+        immersive(false); // Install decor before requesting its insets controller (Android 11+).
     }
 
     private void confirm(String action, Runnable yes) {

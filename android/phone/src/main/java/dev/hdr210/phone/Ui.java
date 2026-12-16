@@ -67,7 +67,8 @@ final class Ui {
 
     TextView line(String value, int size, int color, boolean bold) {
         TextView t = text(value, size, color, bold);
-        t.setSingleLine();
+        t.setMaxLines(1);
+        t.setHorizontallyScrolling(false);
         t.setEllipsize(TextUtils.TruncateAt.END);
         return t;
     }
@@ -152,7 +153,7 @@ final class Ui {
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(WRAP, WRAP);
         p.topMargin = dp(24);
         copy.addView(choose, p);
-        hero.addView(copy);
+        hero.addView(copy, new FrameLayout.LayoutParams(MATCH, WRAP));
         hero.setContentDescription("打开影片，选择文件");
         page.addView(hero, block(24));
 
@@ -223,8 +224,17 @@ final class Ui {
         private final Path[] waves = {new Path(), new Path(), new Path()};
         private final int[] colors = {0x337ed6e2, 0x6650c5cc, 0x88316693};
         private Shader gradient;
+        private final Path outline = new Path();
         Tide(Context context) { super(context); }
+        @Override protected void onMeasure(int w, int h) {
+            // Match the measured copy height, never the ScrollView's unconstrained viewport.
+            setMeasuredDimension(MeasureSpec.getSize(w), MeasureSpec.getMode(h) == MeasureSpec.EXACTLY
+                    ? MeasureSpec.getSize(h) : 0);
+        }
         @Override protected void onSizeChanged(int w, int h, int oldW, int oldH) {
+            float radius = 24 * getResources().getDisplayMetrics().density;
+            outline.reset();
+            outline.addRoundRect(0, 0, w, h, radius, radius, Path.Direction.CW);
             gradient = new LinearGradient(0, 0, w, h, 0xff142b3d, 0xff134752, Shader.TileMode.CLAMP);
             for (int i = 0; i < waves.length; i++) {
                 Path wave = waves[i];
@@ -238,6 +248,7 @@ final class Ui {
         }
         @Override protected void onDraw(Canvas canvas) {
             int w = getWidth(), h = getHeight();
+            canvas.clipPath(outline);
             paint.setShader(gradient);
             canvas.drawPaint(paint);
             paint.setShader(null);
