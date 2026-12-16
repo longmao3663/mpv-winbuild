@@ -4,15 +4,21 @@ android {
     namespace 'dev.hdr210.phone'
     compileSdk 35
     defaultConfig {
-        applicationId 'dev.hdr210.phone.preview.metrics'
+        applicationId 'dev.hdr210.phone.preview.dual'
         minSdk 26
         targetSdk 35
-        versionCode 102
-        versionName '1.2.0-hdr210-metrics'
+        versionCode 103
+        versionName '1.3.0-hdr210-dual-output'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
+    }
+    packaging {
+        jniLibs {
+            // Preserve build witness hashes in authorized owner-local assemblies.
+            keepDebugSymbols += ["**/libhdr210_preview.so", "**/libhdr210_hdrpreview.so"]
+        }
     }
     // No signing configuration. Do not create or use a debug identity for this module.
     androidComponents.beforeVariants(androidComponents.selector().withBuildType('debug')) {

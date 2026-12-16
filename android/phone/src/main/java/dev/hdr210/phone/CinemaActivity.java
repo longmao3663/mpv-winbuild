@@ -575,7 +575,7 @@ public final class CinemaActivity extends Activity implements PlayerUi.Actions {
                 () -> select(TEST_SDR, false));
         sheet.option("02   HDR10 灰阶", "6 秒 · HEVC Main10 / BT.2020 / PQ，无声。用于解码检查，不做亮度校准。",
                 () -> select(TEST_PQ, false));
-        sheet.option("03   自选片源 · HDR210 实验预览", "仅 1080p 23.976/24p HDR10 → 低分辨率 SDR，无声、可退出",
+        sheet.option("03   自选片源 · HDR210 实验预览", "仅 1080p 23.976/24p HDR10 → 可选 384×216 SDR 或 HDR PQ 预览，无声、可退出",
                 () -> launchPicker(PREVIEW, new Intent(this, PreviewActivity.class)));
         sheet.note("下列工具需单独安装，仅使用其自带的 1080p 测试片。不会发送当前影片。");
         external(sheet, "G7", "dev.hdr210.stream1080");

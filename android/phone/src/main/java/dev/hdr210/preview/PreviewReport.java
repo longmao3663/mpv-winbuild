@@ -20,7 +20,7 @@ final class PreviewReport {
     }
 
     double actualFps() {
-        if (!data.nativeTiming.hasActual()) return -1;
+        if (!data.nativeTiming.hasActual() || data.mode.isPq()) return -1;
         return JavaTiming.comparableRate(data.submitted, data.nativeTiming.actualSpanNs(), comparable(), data.pauses);
     }
 
@@ -29,11 +29,15 @@ final class PreviewReport {
                 "%s · %d 帧 / 片源 %.2f 秒\n真实用时 %.2f 秒 · 活动 %.2f 秒 · 暂停 %d 次",
                 ending(), data.submitted, data.ptsUs/1e6, data.wallNs/1e9, data.activeNs/1e9, data.pauses);
         s += "\n提交吞吐 " + (data.pauses > 0 ? "不作对比（中途暂停）" : rateText(submitFps()));
-        s += "\n实际呈现 " + (data.nativeTiming.hasActual() && data.pauses > 0 ? "有完整反馈，已暂停，不作对比"
+        s += "\n实际呈现 " + (data.mode.isPq() ? "无已验证反馈" : data.nativeTiming.hasActual() && data.pauses > 0 ? "有完整反馈，已暂停，不作对比"
                 : actualFps() > 0 ? rateText(actualFps())
                 : data.nativeTiming.actualFeedbackCount() >= 0
                         ? data.nativeTiming.actualFeedbackCount() + "/" + data.submitted + " 反馈，未达可对比条件"
                         : "无已验证反馈");
+        s = data.mode.label + " · 1080p 处理 / 384×216 预览\n" + s;
+        if (data.mode.isPq()) s += data.submitted > 0
+                ? "\nBT.2020/PQ 10 位窗口已提交；400 nit 是试验参考，不是面板实测"
+                : "\n未确认 PQ 提交；没有改走 SDR";
         if (data.thermalBefore >= 0 && data.thermalAfter >= 0) {
             s += "\n热状态 " + data.thermalBefore + " → " + data.thermalAfter + "（Android 枚举）";
         }
@@ -65,7 +69,12 @@ final class PreviewReport {
                     .put("cleanup_confirmed", data.cleanup).put("submitted_frames", data.submitted)
                     .put("media_elapsed_us",data.ptsUs)
                     .put("requested_input_profile","1920x1080_HEVC_Main10_HDR10_PQ_CFR_23.976_or_24")
-                    .put("requested_output_profile","384x216_SDR_preview")
+                    .put("requested_output_profile",data.mode.report)
+                    .put("confirmed_window_submission", data.submitted == 0 ? JSONObject.NULL
+                            : data.mode.isPq() ? "BT2020_PQ_10bit_window_submit" : "SDR_window_submit")
+                    .put("panel_hdr_verified",false)
+                    .put("reference_nits",data.mode.isPq() ? 400 : JSONObject.NULL)
+                    .put("hdr_static_metadata",data.mode.isPq() ? "omitted" : "not_applicable")
                     .put("first_frame_submitted", data.submitted > 0).put("audio",false)
                     .put("wall_ns",data.wallNs).put("active_ns",data.activeNs).put("paused_ns",data.pausedNs)
                     .put("pause_count",data.pauses).put("preview_decode_active_ns", nsValue(data.decodeActiveNs))
@@ -81,9 +90,9 @@ final class PreviewReport {
             j.put("java_stage_wall",javaStages);
             NativeTiming n = data.nativeTiming;
             JSONObject nativeStats = new JSONObject().put("status",n.availability)
-                    .put("actual_feedback_count",nsValue(n.actualFeedbackCount()))
-                    .put("actual_feedback_complete_ordered",n.hasActual())
-                    .put("actual_feedback_span_ns",nsValue(n.actualSpanNs()))
+                    .put("actual_feedback_count",nsValue(data.mode.isPq() ? -1 : n.actualFeedbackCount()))
+                    .put("actual_feedback_complete_ordered",!data.mode.isPq() && n.hasActual())
+                    .put("actual_feedback_span_ns",nsValue(data.mode.isPq() ? -1 : n.actualSpanNs()))
                     .put("continuous_actual_present_fps",rateValue(actualFps()))
                     .put("gpu_timestamp_valid_bits",n.gpuBits());
             if (n.values != null) {

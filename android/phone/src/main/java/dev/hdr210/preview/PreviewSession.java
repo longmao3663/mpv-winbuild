@@ -25,6 +25,7 @@ import static dev.hdr210.preview.PreviewPolicy.*;
 final class PreviewSession {
     enum End { EOS, LIMIT, CANCELLED, FAILED }
     static final class Result {
+        final PreviewOutput.Mode mode;
         final End end;
         final String code;
         final int submitted;
@@ -34,10 +35,11 @@ final class PreviewSession {
         final long wallNs, activeNs, pausedNs, decodeActiveNs, setupNs, firstSubmitNs, commitSpanNs;
         final JavaTiming.Stat[] javaTiming;
         final NativeTiming nativeTiming;
-        Result(End end, String code, int submitted, long ptsUs, boolean cleanup, int pauses,
+        Result(PreviewOutput.Mode mode, End end, String code, int submitted, long ptsUs, boolean cleanup, int pauses,
                 int thermalBefore, int thermalAfter, long wallNs, long activeNs, long pausedNs,
                 long decodeActiveNs, long setupNs, long firstSubmitNs, long commitSpanNs,
                 JavaTiming.Stat[] javaTiming, NativeTiming nativeTiming) {
+            this.mode = mode;
             this.end = end;
             this.code = code;
             this.submitted = submitted;
@@ -73,6 +75,7 @@ final class PreviewSession {
     private final Context context;
     private final Uri uri;
     private final Surface surface;
+    private final PreviewOutput.Lease output;
     private final long epoch = SEQUENCE.incrementAndGet();
     private final PauseGate gate = new PauseGate(SystemClock::elapsedRealtimeNanos, canceled);
     private final Cadence cadence = new Cadence();
@@ -84,19 +87,20 @@ final class PreviewSession {
     private long firstPts = -1, prevPts = -1;
     private boolean inputEos;
 
-    private PreviewSession(Context context, Uri uri, Surface surface, Listener callbacks) {
+    private PreviewSession(Context context, Uri uri, Surface surface, PreviewOutput.Lease output, Listener callbacks) {
         this.context = context.getApplicationContext();
         this.uri = uri;
         this.surface = surface;
+        this.output = output;
         this.callbacks = callbacks;
     }
 
     @RequiresApi(33)
-    static PreviewSession start(Context context, Uri uri, Surface surface, Listener callback) throws Failure {
-        if (surface == null || !surface.isValid()) throw new Failure("SURFACE_LOST");
+    static PreviewSession start(Context context, Uri uri, Surface surface, PreviewOutput.Lease lease, Listener callback) throws Failure {
+        if (surface == null || !surface.isValid() || lease == null || !lease.valid()) throw new Failure("SURFACE_LOST");
         if (!LIVE.compareAndSet(false, true)) throw new Failure("ENGINE_BUSY");
         try {
-            PreviewSession session = new PreviewSession(context, uri, surface, callback);
+            PreviewSession session = new PreviewSession(context, uri, surface, lease, callback);
             new Thread(session::run, "hdr210-preview").start();
             return session;
         } catch (RuntimeException | Error failure) {
@@ -117,7 +121,14 @@ final class PreviewSession {
                 "hdr210-preview-cancel").start();
     }
 
+    void invalidateOutput(String reason) {
+        output.invalidate(reason);
+        cancel();
+    }
+
     private void alive() throws Failure {
+        final String invalid = output.reason();
+        if (invalid != null) throw new Failure(invalid);
         if (canceled.get()) throw new Failure("CANCELLED");
         if (!surface.isValid()) throw new Failure("SURFACE_LOST");
         if (gate.activeNs() >= MAX_ACTIVE_MS*1_000_000L) throw new Failure("WALL_TIMEOUT");
@@ -139,14 +150,21 @@ final class PreviewSession {
             input = PreviewSource.open(context, uri, signal);
             alive();
             input.requireDecoder();
-            engine = PreviewBundle.open(context, canceled);
-            try { NativePreview.load(); } catch (LinkageError e) { throw new Failure("NATIVE_LOAD"); }
+            engine = PreviewBundle.open(context, canceled, output.mode);
+            try {
+                if (output.mode.isPq()) {
+                    if (!NativeHdrPreview.tryLoad()) throw new Failure("NATIVE_LOAD");
+                } else NativePreview.load();
+            } catch (LinkageError e) { throw new Failure("NATIVE_LOAD"); }
             decoder = MediaCodec.createByCodecName(PreviewSource.VENDOR_CODEC);
             decoder.configure(input.format, null, null, 0); // Vulkan exclusively owns the display Surface.
             decoder.start();
             codecStarted = true;
             alive();
-            rc("START", NativePreview.nativeStart(surface, engine.directory.getAbsolutePath(), epoch));
+            final String assets = engine.directory.getAbsolutePath();
+            renderRc("START", output.mode.isPq()
+                    ? NativeHdrPreview.nativeStart(surface, assets, epoch, output.valid())
+                    : NativePreview.nativeStart(surface, assets, epoch));
             nativeStarted = true;
             setupNs = gate.wallNs();
             decodeStart = gate.activeNs();
@@ -164,8 +182,11 @@ final class PreviewSession {
             thermalAfter = thermal();
             if (nativeStarted) {
                 // A successful prefix limit is measurable but never fabricates nativeFinish/EOS.
-                if (submitted > 0 && !canceled.get() && surface.isValid()) nativeTiming = snapshot();
-                try { clean = NativePreview.nativeStop(epoch) == 0; }
+                if (output.mode.isPq()) nativeTiming = NativeTiming.unavailable("pq_android_display_feedback_not_measured");
+                else if (submitted > 0 && !canceled.get() && surface.isValid()) nativeTiming = snapshot();
+                try {
+                    clean = (output.mode.isPq() ? NativeHdrPreview.nativeStop(epoch) : NativePreview.nativeStop(epoch)) == 0;
+                }
                 catch (RuntimeException | LinkageError e) { clean = false; }
             }
             if (decoder != null) {
@@ -175,9 +196,10 @@ final class PreviewSession {
             if (input != null) try { input.close(); } catch (Exception e) { clean = false; }
             if (engine != null) try { engine.close(); } catch (Exception e) { clean = false; }
             LIVE.set(false);
-            End resultEnd = !clean ? End.FAILED : canceled.get() ? End.CANCELLED : end;
-            String resultCode = !clean ? "NATIVE_CLEANUP" : canceled.get() ? "CANCELLED" : code;
-            Result result = new Result(resultEnd, resultCode, submitted, elapsedUs(), clean, gate.count(),
+            final String invalid = output.reason();
+            End resultEnd = !clean || invalid != null ? End.FAILED : canceled.get() ? End.CANCELLED : end;
+            String resultCode = !clean ? "NATIVE_CLEANUP" : invalid != null ? invalid : canceled.get() ? "CANCELLED" : code;
+            Result result = new Result(output.mode, resultEnd, resultCode, submitted, elapsedUs(), clean, gate.count(),
                     thermalBefore, thermalAfter, gate.wallNs(), gate.activeNs(), gate.pausedNs(),
                     decodeActive, setupNs, timing.firstCommitWallNs(), timing.commitSpanNs(), timing.finish(), nativeTiming);
             main.post(() -> callbacks.ended(result));
@@ -189,7 +211,7 @@ final class PreviewSession {
         MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
         long lastOutput = gate.activeNs();
         for (;;) {
-            gate.boundary(surface::isValid, () -> main.post(callbacks::pauseChanged));
+            gate.boundary(() -> output.valid() && surface.isValid(), () -> main.post(callbacks::pauseChanged));
             alive();
             if (gate.activeNs() - lastOutput > STALL_MS*1_000_000L) throw new Failure("NO_OUTPUT");
             if (!inputEos) queue(codec, source.extractor);
@@ -226,7 +248,9 @@ final class PreviewSession {
                 long commitAt = SystemClock.elapsedRealtimeNanos();
                 timing.add(JavaTiming.STAGE, commitAt-stageAt);
                 alive();
-                rc("COMMIT", NativePreview.nativeCommit(epoch, submitted+1, interval));
+                renderRc("COMMIT", output.mode.isPq()
+                        ? NativeHdrPreview.nativeCommit(epoch, submitted+1, interval, output.valid())
+                        : NativePreview.nativeCommit(epoch, submitted+1, interval));
                 timing.add(JavaTiming.COMMIT, SystemClock.elapsedRealtimeNanos()-commitAt);
                 prevPts = pts;
                 if (submitted == 0) firstPts = pts;
@@ -242,7 +266,8 @@ final class PreviewSession {
             if (eos) {
                 alive();
                 if (!inputEos || submitted == 0) throw new Failure("EMPTY_VIDEO");
-                rc("FINISH", NativePreview.nativeFinish(epoch, submitted));
+                renderRc("FINISH", output.mode.isPq() ? NativeHdrPreview.nativeFinish(epoch, submitted)
+                        : NativePreview.nativeFinish(epoch, submitted));
                 return End.EOS;
             }
         }
@@ -297,12 +322,20 @@ final class PreviewSession {
                 strides[i*2] = row;
                 strides[i*2+1] = pixel;
             }
-            rc("STAGE", NativePreview.nativeStage(epoch, ordinal, pts, image.getFormat(), image.getWidth(),
-                    image.getHeight(), crop.left, crop.top, crop.right, crop.bottom,
-                    buffers[0], buffers[1], buffers[2], strides));
+            final int rc = output.mode.isPq()
+                    ? NativeHdrPreview.nativeStage(epoch, ordinal, pts, image.getFormat(), image.getWidth(),
+                        image.getHeight(), crop.left, crop.top, crop.right, crop.bottom, buffers[0], buffers[1], buffers[2], strides)
+                    : NativePreview.nativeStage(epoch, ordinal, pts, image.getFormat(), image.getWidth(),
+                        image.getHeight(), crop.left, crop.top, crop.right, crop.bottom, buffers[0], buffers[1], buffers[2], strides);
+            renderRc("STAGE",rc);
         } finally {
             java.util.Arrays.fill(buffers, null);
         }
+    }
+
+    private void renderRc(String phase, int value) throws Failure {
+        if (output.mode.isPq() && value == NativeHdrPreview.UNSUPPORTED) throw new Failure("HDR_OUTPUT_UNSUPPORTED");
+        PreviewPolicy.rc(phase,value);
     }
 
     private NativeTiming snapshot() {

@@ -62,11 +62,19 @@ with tempfile.TemporaryDirectory() as temp:
                          b"android.intent.action.OPEN_DOCUMENT", b"android.intent.action.CREATE_DOCUMENT",
                          b"Ldev/hdr210/phone/TrackMenu;", b"Ldev/hdr210/phone/Library;",
                          b"Ldev/hdr210/preview/PreviewActivity;", b"Ldev/hdr210/preview/NativePreview;",
+                         b"Ldev/hdr210/preview/NativeHdrPreview;", b"384x216_BT2020_PQ_400nit_preview",
                          b"nativeMetrics", b"action.CREATE_DOCUMENT"):
             require(expected in dex, f"missing {expected}")
         pins = "META-INF/hdr210/preview-pins.tsv"
         require(z.read(pins) == (here/"src/main/resources"/pins).read_bytes(), "immutable preview pins")
         require(len(z.read(pins).splitlines()) == 25, "exact runtime manifest pins")
+        new = "META-INF/hdr210/pq-preview-pins.tsv"
+        require(z.read(new) == (here/"src/main/resources"/new).read_bytes(), "immutable PQ preview pins")
+        pin_names = {line.split(b"\t")[0] for line in z.read(new).splitlines()}
+        require(len(pin_names) == 25 and b"MODE1_TONE_LINEAR_WIDE.spv" in pin_names
+                and b"PRESENT_LINEAR.spv" in pin_names and b"PQ_WSI_FRAG.spv" in pin_names
+                and not pin_names.intersection({b"MODE1_TONE.spv",b"PRESENT_RECOVERED.spv",b"LINKED_WINDOW_FRAG.spv"}),
+                "mixed or missing shader pins")
         for n in ("av-test.mp4", "pq-test.mp4"):
             data = z.read("assets/" + n)
             require(data == (here/"src/main/assets"/n).read_bytes(), f"asset changed: {n}")
@@ -74,7 +82,7 @@ with tempfile.TemporaryDirectory() as temp:
             path.write_bytes(data)
             verify_media(path)
 badging = run(bt/"aapt2","dump","badging",apk).decode()
-require("package: name='dev.hdr210.phone.preview.metrics'" in badging and
+require("package: name='dev.hdr210.phone.preview.dual'" in badging and
         "launchable-activity: name='dev.hdr210.phone.CinemaActivity'" in badging and
         "minSdkVersion:'26'" in badging and "targetSdkVersion:'35'" in badging, "launch or SDK")
 tree = run(bt/"aapt2","dump","xmltree",apk,"--file","AndroidManifest.xml").decode()

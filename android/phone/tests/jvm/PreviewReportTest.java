@@ -17,7 +17,7 @@ public class PreviewReportTest {
             j.add(JavaTiming.COMMIT,93_000_000L);
             j.committed(i,100_000_000L*i,100_000_000L*i);
         }
-        return new PreviewSession.Result(end,code,4,125000,true,pauses,0,1,
+        return new PreviewSession.Result(PreviewOutput.Mode.SDR,end,code,4,125000,true,pauses,0,1,
                 510_000_000L+pauses*5_000_000_000L,510_000_000L,pauses*5_000_000_000L,
                 410_000_000L,50_000_000L,j.firstCommitWallNs(),j.commitSpanNs(),j.finish(),timing);
     }
@@ -72,4 +72,30 @@ public class PreviewReportTest {
         assertTrue(j.getJSONObject("native").isNull("continuous_actual_present_fps"));
         assertTrue(stopped.summary().contains("中途停止"));
     }
+    @Test public void pqReportNeverUsesSdrCadenceAndDistinguishesRequestedFromQueued() throws Exception {
+        PreviewSession.Result prior=report(authorizedActual(),0,PreviewSession.End.EOS,"EOS");
+        PreviewSession.Result pq=new PreviewSession.Result(PreviewOutput.Mode.PQ,prior.end,prior.code,4,
+                prior.ptsUs,true,0,0,1,prior.wallNs,prior.activeNs,prior.pausedNs,prior.decodeActiveNs,
+                prior.setupNs,prior.firstSubmitNs,prior.commitSpanNs,prior.javaTiming,prior.nativeTiming);
+        PreviewReport ok=new PreviewReport(pq);
+        JSONObject j=new JSONObject(ok.json());
+        assertEquals("384x216_BT2020_PQ_400nit_preview",j.getString("requested_output_profile"));
+        assertEquals("BT2020_PQ_10bit_window_submit",j.getString("confirmed_window_submission"));
+        assertEquals(400,j.getInt("reference_nits"));
+        assertFalse(j.getBoolean("panel_hdr_verified"));
+        assertEquals("omitted",j.getString("hdr_static_metadata"));
+        assertTrue(j.getJSONObject("native").isNull("continuous_actual_present_fps"));
+        assertFalse(j.getJSONObject("native").getBoolean("actual_feedback_complete_ordered"));
+        assertTrue(ok.summary().contains("不是面板实测"));
+
+        PreviewSession.Result failed=new PreviewSession.Result(PreviewOutput.Mode.PQ,PreviewSession.End.FAILED,
+                "HDR_OUTPUT_UNSUPPORTED",0,0,true,0,0,1,prior.wallNs,prior.activeNs,0,-1,-1,-1,-1,
+                new JavaTiming().finish(),NativeTiming.unavailable("not_read"));
+        PreviewReport noOutput=new PreviewReport(failed);
+        JSONObject result=new JSONObject(noOutput.json());
+        assertTrue(result.isNull("confirmed_window_submission"));
+        assertTrue(result.isNull("continuous_submit_fps"));
+        assertTrue(noOutput.summary().contains("没有改走 SDR"));
+    }
+
 }

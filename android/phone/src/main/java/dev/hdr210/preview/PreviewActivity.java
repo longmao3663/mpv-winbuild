@@ -9,6 +9,7 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.hardware.display.DisplayManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -29,9 +30,10 @@ import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 
 import static dev.hdr210.preview.PreviewPolicy.*;
+import dev.hdr210.preview.PreviewOutput.Mode;
 
 /** Private launch from the regular player's lab. No privileged files, permissions, or app-to-app URI exposure. */
-public final class PreviewActivity extends Activity implements SurfaceHolder.Callback {
+public final class PreviewActivity extends Activity implements SurfaceHolder.Callback, DisplayManager.DisplayListener {
     public static final int PICK_IN_SYSTEM_PLAYER = RESULT_FIRST_USER;
     private static final int PICK = 1, EXPORT = 2;
     private static final int BG = 0xff090f17, TILE = 0xff172639, FG = 0xffeff7ff;
@@ -39,6 +41,12 @@ public final class PreviewActivity extends Activity implements SurfaceHolder.Cal
 
     private Uri choice;
     private SurfaceView video;
+    private FrameLayout picture;
+    private DisplayManager displays;
+    private Mode mode=Mode.SDR;
+    private NativeHdrPreview.DisplayEpoch displayEpoch;
+    private long surfaceGeneration;
+    private TextView sdrMode, pqMode, outputStatus;
     private TextView status, clockLine, open, play, cancel, pause, normal, reportButton;
     private PreviewSession run;
     private PreviewReport report;
@@ -62,11 +70,13 @@ public final class PreviewActivity extends Activity implements SurfaceHolder.Cal
             Uri last = Uri.parse(saved.getString("choice", ""));
             if (PreviewSource.accepts(last)) choice = last;
         }
-        unavailable = PreviewBundle.unavailable(this);
+        mode = Mode.restore(saved == null ? null : saved.getString("output_mode"));
+        displays = getSystemService(DisplayManager.class);
+        unavailable = PreviewBundle.unavailable(this,mode);
         setContentView(page());
         controls();
         pendingReport = saved == null ? null : saved.getString("pending_report");
-        status(unavailable != null ? reason(unavailable)
+        status(unavailable != null ? readinessReason()
                 : choice == null ? "先选择本机 HDR10 文件，再开始预览。"
                 : "已选片源。预览只从头开始，不会续跑上次会话。");
     }
@@ -81,35 +91,24 @@ public final class PreviewActivity extends Activity implements SurfaceHolder.Cal
         scroll.addView(body);
         add(body, chip("返回播放器", false, this::finish), 0);
         add(body, text("HDR210 · 实验预览", 26, FG, true), 14);
-        add(body, text("HDR210 → SDR · G8 M4 优化路径", 15, MINT, true), 8);
+        add(body, text("选择输出", 15, MINT, true), 8);
+        sdrMode=chip("HDR210 → SDR", false, () -> selectMode(Mode.SDR));
+        pqMode=chip("HDR210 → HDR PQ", false, () -> selectMode(Mode.PQ));
+        add(body,sdrMode,7);
+        add(body,pqMode,7);
+        outputStatus=text("",14,MUTED,false);
+        add(body,outputStatus,8);
         add(body, text("1920×1080 · HEVC Main10 · 23.976/24p · HDR10 PQ\n"
-                + "只处理开头约 12 秒，输出 384×216 SDR 预览。无声、不跳转、不保证实时，也不代表面板 HDR。",
+                + "只处理开头约 12 秒。静音、不跳转、不保证实时。",
                 14, MUTED, false), 9);
 
-        FrameLayout picture = new FrameLayout(this);
+        picture = new FrameLayout(this);
         picture.setBackgroundColor(Color.BLACK);
         LinearLayout.LayoutParams image = new LinearLayout.LayoutParams(-1, dp(180));
         image.topMargin = dp(14);
-        if (unavailable == null) {
-            body.addView(picture, image);
-            video = new SurfaceView(this);
-            video.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            video.getHolder().setFixedSize(VIEW_W, VIEW_H);
-            video.getHolder().addCallback(this);
-            FrameLayout.LayoutParams size = new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER);
-            picture.addView(video, size);
-            picture.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
-                int width = r-l, height = b-t;
-                if (width <= 0 || height <= 0) return;
-                int w = Math.min(width, height * 16/9);
-                int h = Math.min(height, width * 9/16);
-                if (size.width != w || size.height != h) {
-                    size.width = w;
-                    size.height = h;
-                    video.setLayoutParams(size);
-                }
-            });
-        }
+        body.addView(picture,image);
+        picture.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->fitSurface(r-l,b-t));
+        picture.setVisibility(View.GONE);
         status = text("", 15, FG, true);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         add(body, status, 14);
@@ -130,8 +129,8 @@ public final class PreviewActivity extends Activity implements SurfaceHolder.Cal
         add(body, normal, 7);
         add(body, text("沿用系统显示，不经 HDR210；是否进入 HDR 由片源、解码器与屏幕决定。",
                 12, MUTED, false), 5);
-        add(body, text("HDR210 → HDR PQ：尚未启用。未把 SDR 画面标记为 HDR。",
-                13, MUTED, true), 10);
+        add(body, text("HDR 模式不支持时会停止，不会自动以 SDR 代替。实际 HDR 显示要以真机验证为准。",
+                13, MUTED, false), 10);
         return scroll;
     }
 
@@ -173,22 +172,79 @@ public final class PreviewActivity extends Activity implements SurfaceHolder.Cal
         body.addView(child, p);
     }
 
+    private String readinessReason() {
+        if (mode.isPq() && "NO_BUNDLE".equals(unavailable))
+            return "当前安装包没有本地 PQ 输出引擎。未改走 SDR，可手动选 SDR 或系统播放。";
+        return reason(unavailable);
+    }
+
+    private void selectMode(Mode next) {
+        if (!active || run != null || mode == next) return;
+        mode=next;
+        unavailable=PreviewBundle.unavailable(this,mode);
+        report=null;
+        mountNewSurface();
+        status(unavailable != null ? readinessReason() : choice == null
+                ? "先选择本机 HDR10 文件，再开始预览。" : "已选片源，请从头开始当前模式的预览。");
+        controls();
+    }
+
+    private void fitSurface(int width,int height) {
+        if (video == null || width <= 0 || height <= 0) return;
+        FrameLayout.LayoutParams size=(FrameLayout.LayoutParams)video.getLayoutParams();
+        int w=Math.min(width,height*16/9), h=Math.min(height,width*9/16);
+        if (size.width != w || size.height != h) {
+            size.width=w;
+            size.height=h;
+            video.setLayoutParams(size);
+        }
+    }
+
+    private void mountNewSurface() {
+        // Never reuse the old mode's Surface, even when Android recycles the view hierarchy.
+        fixedSurface=false;
+        displayEpoch=null;
+        if (video != null) {
+            SurfaceView old=video;
+            video=null;
+            old.getHolder().removeCallback(this);
+            old.setKeepScreenOn(false);
+            picture.removeView(old);
+        }
+        surfaceGeneration++;
+        boolean ready=unavailable == null;
+        picture.setVisibility(ready ? View.VISIBLE : View.GONE);
+        if (!ready) return;
+        video=new SurfaceView(this);
+        video.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        if (mode.isPq()) NativeHdrPreview.configureNewView(video);
+        else video.getHolder().setFixedSize(VIEW_W,VIEW_H);
+        video.getHolder().addCallback(this);
+        picture.addView(video,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
+        fitSurface(picture.getWidth(),picture.getHeight());
+    }
+
     @Override protected void onStart() {
         super.onStart();
         active = true;
+        if (displays != null) displays.registerDisplayListener(this,main);
+        if (run == null) mountNewSurface();
         controls();
     }
 
     @Override protected void onSaveInstanceState(Bundle out) {
         if (choice != null) out.putString("choice", choice.toString());
         out.putString("pending_report", pendingReport);
+        out.putString("output_mode",mode.name());
         super.onSaveInstanceState(out);
     }
 
     @Override protected void onStop() {
         active = false;
+        if (displays != null) displays.unregisterDisplayListener(this);
         main.removeCallbacks(ticker);
         if (run != null) run.cancel();
+        else if (video != null) video.setKeepScreenOn(false);
         super.onStop();
     }
 
@@ -197,17 +253,51 @@ public final class PreviewActivity extends Activity implements SurfaceHolder.Cal
         super.onDestroy();
     }
 
-    @Override public void surfaceCreated(SurfaceHolder h) { fixedSurface = false; }
+    private boolean current(SurfaceHolder h) { return video != null && video.getHolder() == h; }
+
+    @Override public void surfaceCreated(SurfaceHolder h) {
+        if (!current(h)) return;
+        surfaceGeneration++;
+        fixedSurface=false;
+        displayEpoch=null;
+        if (run != null && active) run.invalidateOutput(mode.isPq() ? "HDR_DISPLAY_CHANGED" : "SURFACE_LOST");
+    }
+
     @Override public void surfaceChanged(SurfaceHolder h, int format, int w, int height) {
+        if (!current(h)) return;
         fixedSurface = w == VIEW_W && height == VIEW_H && h.getSurface().isValid();
-        if (!fixedSurface && run != null) run.cancel();
+        if (run != null && active) {
+            if (mode.isPq() || !fixedSurface) run.invalidateOutput(mode.isPq() ? "HDR_DISPLAY_CHANGED" : "SURFACE_LOST");
+        } else if (mode.isPq() && fixedSurface) displayEpoch=NativeHdrPreview.DisplayEpoch.capture(video,surfaceGeneration);
         controls();
     }
 
     @Override public void surfaceDestroyed(SurfaceHolder h) {
-        fixedSurface = false;
-        if (run != null) run.cancel(); // no cross-thread JNI stop and no UI-thread wait
+        if (!current(h)) return;
+        surfaceGeneration++;
+        fixedSurface=false;
+        displayEpoch=null;
+        if (run != null) {
+            if (active) run.invalidateOutput(mode.isPq() ? "HDR_DISPLAY_CHANGED" : "SURFACE_LOST");
+            else run.cancel();
+        }
         controls();
+    }
+
+    @Override public void onDisplayAdded(int id) { displayChanged(); }
+    @Override public void onDisplayChanged(int id) { displayChanged(); }
+    @Override public void onDisplayRemoved(int id) { displayChanged(); }
+
+    private void displayChanged() {
+        if (!active || !mode.isPq() || video == null || !fixedSurface) return;
+        if (run != null) {
+            if (!displayReady()) run.invalidateOutput("HDR_DISPLAY_CHANGED");
+        } else displayEpoch=NativeHdrPreview.DisplayEpoch.capture(video,surfaceGeneration);
+        controls();
+    }
+
+    private boolean displayReady() {
+        return !mode.isPq() || (video != null && displayEpoch != null && displayEpoch.isCurrent(video,surfaceGeneration));
     }
 
     @SuppressWarnings("deprecation")
@@ -240,10 +330,12 @@ public final class PreviewActivity extends Activity implements SurfaceHolder.Cal
     private void begin() {
         if (Build.VERSION.SDK_INT < 33 || unavailable != null || run != null
                 || choice == null || !active || !fixedSurface) return;
+        if (!displayReady()) { status(reason("HDR_DISPLAY_UNAVAILABLE")); return; }
         try {
             liveSubmitted = 0;
             livePts = 0;
-            run = PreviewSession.start(this, choice, video.getHolder().getSurface(), new PreviewSession.Listener() {
+            PreviewOutput.Lease output=new PreviewOutput.Lease(mode,surfaceGeneration);
+            run = PreviewSession.start(this, choice, video.getHolder().getSurface(), output, new PreviewSession.Listener() {
                 @Override public void progress(int submitted, long elapsedUs) {
                     if (isFinishing() || isDestroyed() || !active || run == null) return;
                     liveSubmitted = submitted;
@@ -262,6 +354,8 @@ public final class PreviewActivity extends Activity implements SurfaceHolder.Cal
                     main.removeCallbacks(ticker);
                     if (video != null) video.setKeepScreenOn(false);
                     report = new PreviewReport(result);
+                    // No old swapchain tags, cached pixels or display epoch in a later PQ run.
+                    if (active && (result.mode.isPq() || !fixedSurface)) mountNewSurface();
                     String detail = result.end == PreviewSession.End.FAILED
                             ? "\n" + reason(result.code) + "\n" + result.code : "";
                     status(report.summary() + detail);
@@ -284,6 +378,7 @@ public final class PreviewActivity extends Activity implements SurfaceHolder.Cal
             case RESUMING: status("正在继续…"); break;
             case STOPPING: status("正在停止并释放本次预览…"); break;
             default: status(liveSubmitted == 0 ? "正在检查片源、硬件解码和 Vulkan…"
+                    : mode.isPq() ? "HDR210 → HDR PQ · 已提交到 10 位 PQ 窗口（未测面板 HDR）"
                     : "HDR210 → SDR 预览中 · 非实时 / 静音");
         }
         if (video != null) video.setKeepScreenOn(phase != PauseGate.State.PAUSED);
@@ -365,7 +460,17 @@ public final class PreviewActivity extends Activity implements SurfaceHolder.Cal
         boolean ready = unavailable == null;
         open.setVisibility(ready && run == null ? View.VISIBLE : View.GONE);
         play.setVisibility(ready && choice != null && run == null ? View.VISIBLE : View.GONE);
-        play.setEnabled(active && fixedSurface);
+        play.setEnabled(active && fixedSurface && displayReady());
+        sdrMode.setEnabled(run == null);
+        pqMode.setEnabled(run == null);
+        sdrMode.setSelected(mode == Mode.SDR);
+        pqMode.setSelected(mode == Mode.PQ);
+        sdrMode.setAlpha(mode == Mode.SDR ? 1f : .72f);
+        pqMode.setAlpha(mode == Mode.PQ ? 1f : .72f);
+        outputStatus.setText(mode.isPq()
+                ? "当前选择：HDR PQ · 384×216 BT.2020/PQ 预览\n1080p 处理 · 400 nit 试验参考，不等于面板亮度"
+                    + (ready && !displayReady() ? "\n尚未确认当前 HDR10 显示模式" : "")
+                : "当前选择：SDR · 384×216 SDR 预览 · G8 M4 优化路径");
         play.setAlpha(play.isEnabled() ? 1f : .5f);
         PauseGate.State phase = run == null ? null : run.pauseState();
         cancel.setVisibility(run != null && phase != PauseGate.State.STOPPING ? View.VISIBLE : View.GONE);

@@ -99,6 +99,9 @@ final class PreviewPolicy {
             case "EMPTY_VIDEO": return "未解出完整视频帧。";
             case "SURFACE_LOST": return "预览画面已被系统回收，可从头重试。";
             case "NATIVE_UNSUPPORTED": return "本机 GPU/Vulkan 或 SDR 窗口格式不满足 HDR210 要求。";
+            case "HDR_DISPLAY_UNAVAILABLE": return "当前显示模式未声明 HDR10，未开始 PQ 预览。";
+            case "HDR_DISPLAY_CHANGED": return "显示模式或 HDR 画面窗口已变化，本次 PQ 预览已停止。";
+            case "HDR_OUTPUT_UNSUPPORTED": return "未能确认 10 位 BT.2020/PQ 输出，本次预览已停止。没有自动改为 SDR。";
             case "ENGINE_BUSY": return "之前的预览仍在关闭，请稍后重试。";
             case "NATIVE_CLEANUP": return "未能确认渲染资源已释放，建议退出应用后重新启动。";
             default: return "HDR210 预览未完成。可用系统播放器打开同一影片。";

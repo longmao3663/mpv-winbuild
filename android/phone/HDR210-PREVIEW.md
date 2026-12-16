@@ -2,8 +2,8 @@
 
 ## 入口与范围
 
-**映潮 HDR210 测试**是单独的安装包 `dev.hdr210.phone.preview.metrics`，不升级、不替换
-既有 `dev.hdr210.phone` 或 `dev.hdr210.phone.preview`。首页/播放中 →「播放实验室」→「03 自选片源 · HDR210 实验预览」。
+**映潮 HDR210 测试**是单独的安装包 `dev.hdr210.phone.preview.dual`，不升级、不替换
+既有系统播放器、`preview` 或 `preview.metrics`。首页/播放中 →「播放实验室」→「03 自选片源 · HDR210 实验预览」。
 首次可用版本测试目标是荣耀 ELI-AN00：Android 13+ ARM64、Qualcomm `c2.qti.hevc.decoder`、
 Vulkan/WSI 能力和真实 P010 输出都必须通过检查。**默认未签名构建不含本地 native 引擎或保护资源。**
 因此该入口只显示引擎缺失说明，不能用它试验画质或性能。普通播放器可用路径不依赖此引擎。
@@ -11,7 +11,8 @@ Vulkan/WSI 能力和真实 P010 输出都必须通过检查。**默认未签名�
 启用后的严格路径：本机系统 SAF 临时选取普通可随机读取的文件 → MediaExtractor 单视频轨、非 DRM、
 HEVC Main10 4:2:0、BT.2020 / PQ / 限量范围、1920×1080 方形像素、无旋转 →
 厂商 MediaCodec 无输出 Surface 的 P010 Image → 逐帧校验画面与时间戳 →
-单 worker JNI epoch → HDR210（G8 M4）→ 384×216 SDR SurfaceView，显示区等比缩放。
+单 worker JNI epoch → HDR210（G8 M4）→ 启动前所选的独立 384×216 SurfaceView，显示区等比缩放。
+两种模式都以 1920×1080 处理，区别是屏幕端输出。
 
 - 实际解码顺序必须单调 23.976 或 24 fps：每帧间隔及相对二选一有理数的累计误差都检查。
   B 帧导致的压缩包 PTS 乱序不当作解码乱序。第一次提交用源文件名义时长，后续用实际 PTS 差。
@@ -20,7 +21,12 @@ HEVC Main10 4:2:0、BT.2020 / PQ / 限量范围、1920×1080 方形像素、无�
 - HDR210 → SDR 不接入普通 Media3 的 Surface、音轨、字幕或播放时钟。失败不降位深、不自动切换，也不会启动外部
   G7/G8。可以显式选择「用系统播放器打开此文件」。此路线不支持 4K HDR、HLG、Dolby Vision、
   加密视频、在线流、非标准/缺失输入标签等；普通 4K SDR 与设备支持的 HDR 则走原来的系统播放器。
-- 「HDR210 → HDR PQ」明确标注未启用。没有重标 SDR，也没有尝试在不支持的 Surface 上输出伪 PQ。
+- 「HDR210 → HDR PQ」使用独立 10 位 Surface；400 nit 是测试 profile 的参考，不是面板实测。映射结果为
+  BT.2020 显示相对线性 FP16，再转 ST 2084 一次。Android 当前模式（API34+）或该显示器（API33）需声明 HDR10，
+  Vulkan 实际 Surface 需支持同一对 10 位 RGB 和 ST2084。创建、提交前后检查 producer dataspace。
+  任何资格不足停止，不更改系统亮度、不发送静态元数据、不降到 SDR。可以手动选另一模式或系统播放器。
+- 切换输出模式只能在旧会话退役后发生，会重建 Surface；输入 URI 可以复用，不保留映射历史。
+  表面/显示模式变更自动停；返回前台从头重开。HDR 报告区分用户所选与合格的窗口提交，不借用 SDR 的反馈。
 - 状态里的“已提交”是 JNI 成功接收的数据，不是屏幕呈现回调、fps、面板 HDR 或画质证明。
 - 日志与预览界面不输出文件路径、设备标识、字幕或原始异常，不保存测试文件，也不请求持久 URI 权限。
 
@@ -39,22 +45,30 @@ JVM 测试走真正的应用内入口，检查实验 Activity 非导出、无引
 合法 hvcC/Annex B、时序、P010 平面边界以及 8-bit/4:4:4/VFR/错误资产排除。
 以上不能代替装备实际 P010 的真机端到端验收。
 
-## 有单独授权后才进行的私有测试组装
+## 私有 SDK 归档约定（只读验证；不运行签名、安装或分享）
 
-默认构建没有组装任务，不会复制签名密钥、SMB 文件、保护资源或原生库。若另有用户授权及适用权限，
-由本地操作者在**独立的私有构建副本**中准备以下文件，保持正常版本不变：
+干净构建默认仅含公开自生测试片和两个 SHA-256 清单，没有算法文件或 native 库。
+合成非 DRM 证据见 G8 本地 checkout；原始图、私有资源和运行库不能随源码提交或商业外发。
+若另获具名本地组装许可，只在隔离副本中准备以下严格路径，两套模式分别完整校验：
 
-1. 核对匹配 Preview JNI 合约的 `libhdr210_preview.so` 为 ARM64，保持该路 5 个命名渲染 JNI API（支持遥测时增加可选的第 6 个函数），按经过
-   审核的原生证据校验 SHA-256，确认 16 KiB 页面兼容。目标位置为
-   `phone/src/main/jniLibs/arm64-v8a/libhdr210_preview.so`，不要放 G7 或基准测试 G8 的库。
-2. 用 `phone/src/main/resources/META-INF/hdr210/preview-pins.tsv` 精确核对全部 25 个文件名、长度、
-   SHA-256。放在该私有副本的 `phone/src/main/assets/owner-hdr210-preview/`；不放任何原片段、
-   黄金见证、测试用视频、密钥或包。应用在输入格式通过后，还会为每个文件执行长度与 SHA-256 校验。
-3. 无签名打包并确认实际包仅增加上述资产和库、入口仍非导出，再根据单独许可本地签名和安装；
-   禁止把此类自用测试包当作商业发行。正常构建的 `verify-release.py` 会有意拒绝任何这类资产。
-4. 首轮真机验收依次验证普通 4K SDR 不中断、用户自选短片 1080p HDR10 / 24 和 23.976
-   两档真实解码到 EOS、较长影片在 12 秒停止、停止后新片重启、无 P010/非标准输入/旋转/离开时安全回收，
-   最后再考虑音频、seek、同步、画质比对和性能。不要用固定 G8 基准或模拟器通过率来替代。
+| 路径（相对 phone/src/main） | 源和约束 |
+|---|---|
+| assets/owner-hdr210-preview/ | preview-pins.tsv 精确 25 个文件；G8 M4 SDR 与现有 WSI，不复制候选副本的额外资产 |
+| jniLibs/arm64-v8a/libhdr210_preview.so | hdr210-gpu g8-preview-telemetry-local 690e477 的 ARM64 基准遥测版，6 个 JNI 入口 |
+| assets/owner-hdr210-pq-preview/ | pq-preview-pins.tsv 精确 25 个文件；FP16 linear-wide、linear identity、PQ WSI shader；排除未被实验图加载的原始 MOTION_30A6BEE4B57F965E.spv |
+| jniLibs/arm64-v8a/libhdr210_hdrpreview.so | mpv-winbuild lab/android-pq-probe 6bd522e，映射图 cb113f8 / G8 260c7c7，按 android/pq-output/run-g8-local.sh 重现，5 个 JNI 入口 |
+
+两个目录的运行时 pin 一定分开，应用逐个校验字节长度、SHA-256 并分开复制到私有临时缓存；不会去另一目录找可用模块。
+新应用包名不覆盖先前版本，不用调试 keystore。Gradle 保留本地验收用原生库字节，构建前后可用下列只读校验：
+
+    python3 phone/tests/verify-dual-inputs.py inputs PRIVATE_PHONE_SRC_MAIN NDK_LLVM_BIN
+    python3 phone/tests/verify-dual-inputs.py archive PRIVATE_UNSIGNED_APK "$ANDROID_SDK_ROOT/build-tools/35.0.0"
+
+验证 ABI、JNI、16 KiB LOAD/ZIP 对齐、两个资源清单、无签名和私有 Preview Activity。
+干净构建的 verify-release.py 刻意拒绝这些私有文件，不能拿它验私有汇总包。
+未签名归档不安装；如未来收到单独签名及设备验证许可，先测 Honor 普通 4K SDR，
+再验证 SDR/PQ 双模式 1080p 样片、切换/前后台/失效窗口、无 HDR 支持时的拒绝，以及独立窗口证据。
+真实面板、PQ/SDR 对比、校准、音频、持续速度及 Sony A80K（ARMv7）室内路线仍未通过。
 
 ## 怎样测性能
 
@@ -72,6 +86,7 @@ JVM 测试走真正的应用内入口，检查实验 Activity 非导出、无引
   JNI 提交和相邻提交活动时长。各项可能部分重叠，不能直接叠加。原生快照针对全部提交帧，分墙钟、
   线程 CPU、GPU 时间戳与 WSI；原生百分位是 0.25ms 量化上界。部分阶段少样本只报告覆盖数。
 - 只有严格有序、每帧各有一次的 WSI 实际反馈可独立计算呈现 fps；旧库或不支持时标不可用，
-  绝不拿提交 fps 填成实际呈现。即使有反馈，也不等于面板物理刷新状态、亮度或 HDR 成像。
+  绝不拿提交 fps 填成实际呈现。PQ 路径只提供合格窗口提交，避免将 SDR 反馈填入 PQ。
+  即使有反馈，也不等于面板物理刷新状态、亮度或 HDR 成像。
 - 完成或停止后可保存本次 JSON；缺失值是 null。不含片名、时间戳原点、文件路径、设备标识、字幕、账号、
   端点或原始异常，不自动上传。转交时单独说明是否 12 秒上限、真片尾或中途停止。
