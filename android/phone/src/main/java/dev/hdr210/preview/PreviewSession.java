@@ -14,6 +14,7 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.view.Surface;
+import dev.hdr210.phone.BuildConfig;
 
 import java.nio.ByteBuffer;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -36,6 +37,7 @@ final class PreviewSession {
         final JavaTiming.Stat[] javaTiming;
         final NativeTiming nativeTiming;
         final HdrOutputDiagnostic hdrDiagnostic;
+        final ControllerPhases controllerPhases;
         Result(PreviewOutput.Mode mode, End end, String code, int submitted, long ptsUs, boolean cleanup, int pauses,
                 int thermalBefore, int thermalAfter, long wallNs, long activeNs, long pausedNs,
                 long decodeActiveNs, long setupNs, long firstSubmitNs, long commitSpanNs,
@@ -48,6 +50,15 @@ final class PreviewSession {
                 int thermalBefore, int thermalAfter, long wallNs, long activeNs, long pausedNs,
                 long decodeActiveNs, long setupNs, long firstSubmitNs, long commitSpanNs,
                 JavaTiming.Stat[] javaTiming, NativeTiming nativeTiming, HdrOutputDiagnostic hdrDiagnostic) {
+            this(mode,end,code,submitted,ptsUs,cleanup,pauses,thermalBefore,thermalAfter,wallNs,activeNs,
+                pausedNs,decodeActiveNs,setupNs,firstSubmitNs,commitSpanNs,javaTiming,nativeTiming,
+                hdrDiagnostic,ControllerPhases.disabled());
+        }
+        Result(PreviewOutput.Mode mode, End end, String code, int submitted, long ptsUs, boolean cleanup, int pauses,
+                int thermalBefore, int thermalAfter, long wallNs, long activeNs, long pausedNs,
+                long decodeActiveNs, long setupNs, long firstSubmitNs, long commitSpanNs,
+                JavaTiming.Stat[] javaTiming, NativeTiming nativeTiming, HdrOutputDiagnostic hdrDiagnostic,
+                ControllerPhases controllerPhases) {
             this.mode = mode;
             this.end = end;
             this.code = code;
@@ -67,6 +78,7 @@ final class PreviewSession {
             this.javaTiming = javaTiming;
             this.nativeTiming = nativeTiming;
             this.hdrDiagnostic = hdrDiagnostic;
+            this.controllerPhases = controllerPhases;
         }
     }
 
@@ -156,6 +168,8 @@ final class PreviewSession {
         int thermalBefore = thermal(), thermalAfter = -1;
         long setupNs = -1, decodeStart = -1, decodeActive = -1;
         NativeTiming nativeTiming = NativeTiming.unavailable("not_read");
+        ControllerPhases phases=ControllerPhases.disabled();
+        boolean phasesEnabled=false;
         try {
             alive();
             input = PreviewSource.open(context, uri, signal);
@@ -178,6 +192,14 @@ final class PreviewSession {
                     ? NativeHdrPreview.nativeStart(surface, assets, epoch, output.valid())
                     : NativePreview.nativeStart(surface, assets, epoch));
             nativeStarted = true;
+            if (BuildConfig.HDR210_CONTROLLER_PHASES && !output.mode.isPq()) {
+                try {
+                    phasesEnabled=NativePreview.nativeEnableControllerPhases(epoch);
+                    phases=ControllerPhases.unavailable(phasesEnabled?"not_read":"not_armed");
+                } catch (RuntimeException | LinkageError ignored) {
+                    phases=ControllerPhases.unavailable("unsupported");
+                }
+            }
             setupNs = gate.wallNs();
             decodeStart = gate.activeNs();
             end = decode(decoder, input);
@@ -195,7 +217,10 @@ final class PreviewSession {
             if (nativeStarted) {
                 // A successful prefix limit is measurable but never fabricates nativeFinish/EOS.
                 if (output.mode.isPq()) nativeTiming = NativeTiming.unavailable("pq_android_display_feedback_not_measured");
-                else if (submitted > 0 && !canceled.get() && surface.isValid()) nativeTiming = snapshot();
+                else if (submitted > 0 && !canceled.get() && surface.isValid()) {
+                    nativeTiming = snapshot();
+                    if (phasesEnabled && (end==End.EOS || end==End.LIMIT)) phases=phaseSnapshot();
+                }
                 try {
                     clean = (output.mode.isPq() ? NativeHdrPreview.nativeStop(epoch) : NativePreview.nativeStop(epoch)) == 0;
                 }
@@ -223,7 +248,8 @@ final class PreviewSession {
                     : invalid != null ? invalid : canceled.get() ? "CANCELLED" : code;
             Result result = new Result(output.mode, resultEnd, resultCode, submitted, elapsedUs(), clean, gate.count(),
                     thermalBefore, thermalAfter, gate.wallNs(), gate.activeNs(), gate.pausedNs(),
-                    decodeActive, setupNs, timing.firstCommitWallNs(), timing.commitSpanNs(), timing.finish(), nativeTiming,hdrDiagnostic);
+                    decodeActive, setupNs, timing.firstCommitWallNs(), timing.commitSpanNs(), timing.finish(),
+                    nativeTiming,hdrDiagnostic,phases);
             main.post(() -> callbacks.ended(result));
         }
     }
@@ -367,6 +393,11 @@ final class PreviewSession {
         try { return NativeTiming.from(NativePreview.nativeMetrics(epoch),submitted,firstPts,prevPts); }
         catch (UnsatisfiedLinkError absent) { return NativeTiming.unavailable("older_library"); }
         catch (RuntimeException | LinkageError bad) { return NativeTiming.unavailable("snapshot_failed"); }
+    }
+
+    private ControllerPhases phaseSnapshot() {
+        try { return ControllerPhases.from(NativePreview.nativeControllerPhases(epoch),submitted,firstPts,prevPts); }
+        catch (RuntimeException | LinkageError unavailable) { return ControllerPhases.unavailable("snapshot_failed"); }
     }
 
     @RequiresApi(29)

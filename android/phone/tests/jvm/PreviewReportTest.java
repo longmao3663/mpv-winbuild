@@ -11,6 +11,34 @@ import org.robolectric.annotation.Config;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk=35)
 public class PreviewReportTest {
+    @Test public void controllerTelemetryIsOptionalNumericAndSdrOnly() throws Exception {
+        PreviewSession.Result base=report(authorizedActual(),0,PreviewSession.End.LIMIT,"LIMIT");
+        assertFalse(new JSONObject(new PreviewReport(base).json()).getJSONObject("native").has("controller_phases_v1"));
+        long[] probe=new long[47];
+        System.arraycopy(new long[]{1,7,5,8,4,0,125000},0,probe,0,7);
+        for (int i=7;i<probe.length;i+=5) {
+            System.arraycopy(new long[]{4,230_000,249_999,499_999,749_999},0,probe,i,5);
+        }
+        ControllerPhases data=ControllerPhases.from(probe,4,0,125000);
+        for (PreviewOutput.Mode mode:PreviewOutput.Mode.values()) {
+            PreviewSession.Result joined=new PreviewSession.Result(mode,base.end,base.code,4,base.ptsUs,true,
+                    0,0,1,base.wallNs,base.activeNs,base.pausedNs,base.decodeActiveNs,base.setupNs,
+                    base.firstSubmitNs,base.commitSpanNs,base.javaTiming,base.nativeTiming,base.hdrDiagnostic,data);
+            PreviewReport report=new PreviewReport(joined);
+            JSONObject n=new JSONObject(report.json()).getJSONObject("native");
+            if (mode.isPq()) assertFalse(n.has("controller_phases_v1"));
+            else {
+                JSONObject o=n.getJSONObject("controller_phases_v1");
+                assertEquals(6,o.length());
+                assertEquals(499_999,o.getJSONObject("draft").getJSONObject("thread_cpu").getLong("p95_ns"));
+                assertEquals(4,o.getJSONObject("finalize").getJSONObject("wall").getInt("samples"));
+                assertTrue(report.detail().contains("控制器分段"));
+                assertFalse(o.has("first_pts_us"));
+                assertEquals(8,n.getDouble("continuous_actual_present_fps"),.0001);
+            }
+        }
+    }
+
     private PreviewSession.Result report(NativeTiming timing, int pauses, PreviewSession.End end, String code) {
         JavaTiming j=new JavaTiming();
         for (int i=1;i<=4;i++) {

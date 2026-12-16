@@ -1,5 +1,10 @@
 plugins { id 'com.android.application' }
 
+def controllerPhases = providers.gradleProperty('hdr210ControllerPhases').orElse('false').get()
+if (!(controllerPhases in ['true', 'false'])) {
+    throw new GradleException('hdr210ControllerPhases must be true or false')
+}
+
 android {
     namespace 'dev.hdr210.phone'
     compileSdk 35
@@ -9,7 +14,9 @@ android {
         targetSdk 35
         versionCode 104
         versionName '1.3.1-pq-diagnostics'
+        buildConfigField 'boolean', 'HDR210_CONTROLLER_PHASES', controllerPhases
     }
+    buildFeatures { buildConfig true }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17

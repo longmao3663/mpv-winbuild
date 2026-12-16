@@ -16,6 +16,9 @@ final class NativePreview {
     static native int nativeFinish(long epoch, long ordinal);
     /** Optional v1 readout; older validated rendering libs do not export it. */
     static native long[] nativeMetrics(long epoch);
+    /** Independent G10 opt-in; both methods are absent in the baseline library. */
+    static native boolean nativeEnableControllerPhases(long epoch);
+    static native long[] nativeControllerPhases(long epoch);
     static native int nativeStop(long epoch);
 
     private NativePreview() {}

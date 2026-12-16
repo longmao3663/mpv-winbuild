@@ -60,6 +60,16 @@ final class PreviewReport {
             info.append(nativeLabel(i)).append(' ').append(ms(data.nativeTiming.stage(i, 3)))
                     .append("  (").append(data.nativeTiming.stage(i, 0)).append(")\n");
         }
+        ControllerPhases c=data.controllerPhases;
+        if (!data.mode.isPq() && c.requested()) {
+            info.append("\n控制器分段 P95 · 墙钟 / 线程 CPU · 全部提交\n");
+            if (!c.available()) info.append("无可用控制器分段计时\n");
+            else for (int i=0;i<ControllerPhases.KEYS.length;i++) {
+                info.append(ControllerPhases.LABELS[i]).append(' ')
+                        .append(ms(c.row(i,ControllerPhases.WALL,3))).append(" / ")
+                        .append(ms(c.row(i,ControllerPhases.CPU,3))).append('\n');
+            }
+        }
         return info.append("\n各段可能嵌套，不能相加。性能按本次片源与预览分辨率；不是 4K 或面板 HDR 测试。").toString();
     }
 
@@ -105,6 +115,17 @@ final class PreviewReport {
                 }
                 nativeStats.put("per_stage",nativeStages).put("percentile_upper_bound_bin_ns",250_000);
             }
+            if (!data.mode.isPq() && data.controllerPhases.requested()) {
+                ControllerPhases c=data.controllerPhases;
+                JSONObject levels=new JSONObject().put("status",c.status)
+                        .put("percentile_upper_bound_bin_ns",ControllerPhases.BIN_NS);
+                if (c.available()) for (int i=0;i<ControllerPhases.KEYS.length;i++) {
+                    levels.put(ControllerPhases.KEYS[i],new JSONObject()
+                            .put("wall",phaseRow(c,i,ControllerPhases.WALL))
+                            .put("thread_cpu",phaseRow(c,i,ControllerPhases.CPU)));
+                }
+                nativeStats.put("controller_phases_v1",levels);
+            }
             return j.put("native",nativeStats).toString(2);
         } catch (JSONException impossible) { throw new AssertionError(impossible); }
     }
@@ -118,6 +139,10 @@ final class PreviewReport {
     private static JSONObject row(long count, long mean, long p50, long p95, long p99) throws JSONException {
         return new JSONObject().put("samples",count).put("mean_ns",nsValue(mean)).put("p50_ns",nsValue(p50))
                 .put("p95_ns",nsValue(p95)).put("p99_ns",nsValue(p99));
+    }
+
+    private static JSONObject phaseRow(ControllerPhases c,int index,int mode) throws JSONException {
+        return row(c.row(index,mode,0),c.row(index,mode,1),c.row(index,mode,2),c.row(index,mode,3),c.row(index,mode,4));
     }
 
     private static String ms(long nano) {
