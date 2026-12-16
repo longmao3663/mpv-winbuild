@@ -1,0 +1,28 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'dev.hdr210.phone'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'dev.hdr210.phone'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '1.0.0-local'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    // No signing configuration. Do not create or use a debug identity for this module.
+    androidComponents.beforeVariants(androidComponents.selector().withBuildType('debug')) {
+        it.enable = false
+    }
+}
+
+dependencies {
+    // Match the runtime annotation version resolved by Media3.
+    compileOnly 'androidx.annotation:annotation'
+    implementation 'androidx.annotation:annotation-experimental:1.3.1'
+    implementation 'androidx.media3:media3-exoplayer:1.6.1'
+}

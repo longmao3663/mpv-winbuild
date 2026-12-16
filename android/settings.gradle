@@ -14,3 +14,5 @@ dependencyResolutionManagement {
 }
 rootProject.name = 'HDR210-Android-System-Probe'
 include ':app'
+
+include ':phone'
