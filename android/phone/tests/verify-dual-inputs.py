@@ -10,9 +10,12 @@ from pathlib import Path
 PHONE=Path(__file__).resolve().parents[1]
 APP=PHONE/"src/main"
 RECORDS=APP/"resources/META-INF/hdr210"
+APPLICATION_ID="dev.hdr210.phone.preview.dual.g11"
+VERSION_CODE=105
+VERSION_NAME="1.4.0-g11"
 MODES={
     "SDR": ("preview-pins.tsv","owner-hdr210-preview","libhdr210_preview.so","NativePreview",
-            "60b83e2a4c07613ac7bdea9c87fa9392d5dde9900f063a7b9e9a5aba15181eb2"),
+            "9f7d1c7df7d9335472492838176cfe83eddc6d929aeda10411ff01b2e90f1fc7"),
     "PQ": ("pq-preview-pins.tsv","owner-hdr210-pq-preview","libhdr210_hdrpreview.so","NativeHdrPreview",
            "887da45dd020099da3e1bb0f9295d3207b170eb27f8f368fc284788ebd2760ba")
 }
@@ -21,7 +24,8 @@ def pins(name):
     checked={}
     for row in (RECORDS/name).read_text().splitlines():
         n,l,h=row.split("\t")
-        if not re.fullmatch(r"[A-Za-z0-9_]{1,48}\.(spv|settings|bin)",n) or n in checked:
+        if (not re.fullmatch(r"[A-Za-z0-9_]{1,48}\.(spv|settings|bin)",n) or n in checked
+                or not re.fullmatch(r"[a-f0-9]{64}",h) or not l.isdecimal() or not 0<int(l)<=2**20):
             raise ValueError(f"bad name in {name}")
         checked[n]=(int(l),h)
     if len(checked)!=25:
@@ -48,7 +52,8 @@ def inputs(cwd, nm, readelf):
         native=cwd/"jniLibs"/"arm64-v8a"/lib
         if native.is_symlink() or digest(native)!=sha:
             raise ValueError(f"{mode}: wrong pinned native build")
-        expected_sym={"Start","Stage","Commit","Finish","Stop"}|({"Metrics"} if mode=="SDR" else {"OutputDiagnostic"})
+        expected_sym={"Start","Stage","Commit","Finish","Stop"}|({"Metrics","EnableControllerPhases","ControllerPhases"}
+                                                              if mode=="SDR" else {"OutputDiagnostic"})
         names=subprocess.check_output([nm,"-D","--defined-only",native],text=True)
         jni={x for x in (line.split()[-1] for line in names.splitlines()) if x.startswith("Java_")}
         if jni!={f"Java_dev_hdr210_preview_{symbol}_native{x}" for x in expected_sym}:
@@ -74,7 +79,8 @@ def archive(path,apk_tools):
                 verify_bytes(z.read(label),key,label)
             native=f"lib/arm64-v8a/{lib}"
             libs.add(native)
-            if hashlib.sha256(z.read(native)).hexdigest()!=sha:
+            if (z.getinfo(native).compress_type!=zipfile.ZIP_STORED
+                    or hashlib.sha256(z.read(native)).hexdigest()!=sha):
                 raise ValueError(f"wrong native archive digest {lib}")
             if z.read("META-INF/hdr210/"+manifest)!=(RECORDS/manifest).read_bytes():
                 raise ValueError("runtime pin table changed")
@@ -84,9 +90,17 @@ def archive(path,apk_tools):
             if z.read("assets/"+label)!=(APP/"assets"/label).read_bytes():
                 raise ValueError("public test fixture changed")
     subprocess.run([apk_tools/"zipalign","-c","-P","16","4",path],check=True)
+    badging=subprocess.check_output([apk_tools/"aapt2","dump","badging",path],text=True)
+    header=f"package: name='{APPLICATION_ID}' versionCode='{VERSION_CODE}' versionName='{VERSION_NAME}'"
+    if (not badging.startswith(header) or "minSdkVersion:'26'" not in badging or "targetSdkVersion:'35'" not in badging
+            or "launchable-activity: name='dev.hdr210.phone.CinemaActivity'" not in badging
+            or "映潮 HDR210 G11 测试" not in badging):
+        raise ValueError("unsigned install identity, API or launcher is unexpected")
     manifest=subprocess.check_output([apk_tools/"aapt2","dump","xmltree",path,"--file","AndroidManifest.xml"],text=True)
-    if 'dev.hdr210.phone.preview.dual' not in manifest or "uses-permission" in manifest:
-        raise ValueError("package or permissions do not match")
+    if (APPLICATION_ID not in manifest or any(x in manifest for x in
+            ("uses-permission","debuggable","testOnly","E: service","E: receiver","E: provider"))
+            or manifest.count("E: activity ")!=2):
+        raise ValueError("package or permission/component footprint do not match")
     private=next((x for x in manifest.split("E: activity ")[1:] if '"dev.hdr210.preview.PreviewActivity"' in x),"")
     if not re.search(r":exported\([^)]+\)=false",private) or "E: intent-filter" in private:
         raise ValueError("preview is not private")

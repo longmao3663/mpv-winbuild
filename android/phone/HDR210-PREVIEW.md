@@ -2,7 +2,7 @@
 
 ## 入口与范围
 
-**映潮 HDR210 测试**是单独的安装包 `dev.hdr210.phone.preview.dual`，不升级、不替换
+**映潮 HDR210 G11 测试**是单独的安装包 `dev.hdr210.phone.preview.dual.g11`，不升级、不替换
 既有系统播放器、`preview` 或 `preview.metrics`。首页/播放中 →「播放实验室」→「03 自选片源 · HDR210 实验预览」。
 首次可用版本测试目标是荣耀 ELI-AN00：Android 13+ ARM64、Qualcomm `c2.qti.hevc.decoder`、
 Vulkan/WSI 能力和真实 P010 输出都必须通过检查。**默认未签名构建不含本地 native 引擎或保护资源。**
@@ -54,7 +54,7 @@ JVM 测试走真正的应用内入口，检查实验 Activity 非导出、无引
 | 路径（相对 phone/src/main） | 源和约束 |
 |---|---|
 | assets/owner-hdr210-preview/ | preview-pins.tsv 精确 25 个文件；G8 M4 SDR 与现有 WSI，不复制候选副本的额外资产 |
-| jniLibs/arm64-v8a/libhdr210_preview.so | hdr210-gpu g8-preview-telemetry-local 690e477 的 ARM64 基准遥测版，6 个 JNI 入口 |
+| jniLibs/arm64-v8a/libhdr210_preview.so | G11 SK24 严格控制器实验版，8 个 JNI 入口（包括可选分段） |
 | assets/owner-hdr210-pq-preview/ | pq-preview-pins.tsv 精确 25 个文件；FP16 linear-wide、linear identity、PQ WSI shader；排除未被实验图加载的原始 MOTION_30A6BEE4B57F965E.spv |
 | jniLibs/arm64-v8a/libhdr210_hdrpreview.so | mpv-winbuild lab/android-pq-probe 4a8baec，映射图 cb113f8 / G8 260c7c7，按 android/pq-output/run-g8-local.sh 重现，6 个 JNI 入口 |
 
@@ -119,3 +119,24 @@ JNI 接口的 SDR 原生库时，诊断构建可通过
 草稿、阴影调整、场景统计和 LUT 定稿的墙钟/线程 CPU 分位值。未启用
 时整个节点省略；原 v1 提交/呈现口径不变。比较优化前后必须使用
 同样的配置，不能把额外计时开销当性能结果。
+
+## 1.4.0-g11 · 独立本地候选
+
+本机可并存 **映潮 HDR210 G11 测试**（`dev.hdr210.phone.preview.dual.g11`）
+与 1.3（`dev.hdr210.phone.preview.dual`），不要求卸载旧包。普通播放和 JNI
+Java 命名空间不变。普通干净构建仍无本地 SDK 资源或库。
+
+本次本机汇总：
+
+- **SDR**：SK24 / G11 `490475b` 开启两项已逐位验证的控制器改进（shadow
+  不变量和精确 k/1023），使用原来的 25 个 SDR 资产；八个 JNI 入口包含
+  原六项及两项可选分段诊断。该性能实验仅适用于 SDR。
+- **PQ**：固定使用已验证的 PQ 初始化诊断库 `4a8baec` 与既有 25 个 PQ
+  资源及六个 JNI 入口；不带 G11 或分段采样，也不把 PQ 中间图回归当真机
+  WSI 证据。未加入任何近似算法或最终栅栏重叠原型。
+- 此次本机未签候选开启 SDR 的可选 G10 四段探针；普通构建默认为关闭。
+  用户不必发送任何原始片源或私有日志，便可从程序导出仅含数值的报告。
+
+`phone/tests/prepare-g11-owner-unsigned.sh` 在全新隔离目录里分别做干净构建
+和具名本地候选。严格比对两套 SHA、16 KiB 等级对齐、JNI、包名和权限。
+流程停在未签归档，不接触签名、安装、共享或远程服务。

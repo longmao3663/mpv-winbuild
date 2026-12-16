@@ -63,7 +63,8 @@ with tempfile.TemporaryDirectory() as temp:
                          b"Ldev/hdr210/phone/TrackMenu;", b"Ldev/hdr210/phone/Library;",
                          b"Ldev/hdr210/preview/PreviewActivity;", b"Ldev/hdr210/preview/NativePreview;",
                          b"Ldev/hdr210/preview/NativeHdrPreview;", b"nativeOutputDiagnostic", b"384x216_BT2020_PQ_400nit_preview",
-                         b"nativeMetrics", b"action.CREATE_DOCUMENT"):
+                         b"nativeMetrics", b"nativeEnableControllerPhases", b"nativeControllerPhases",
+                         b"action.CREATE_DOCUMENT"):
             require(expected in dex, f"missing {expected}")
         pins = "META-INF/hdr210/preview-pins.tsv"
         require(z.read(pins) == (here/"src/main/resources"/pins).read_bytes(), "immutable preview pins")
@@ -82,8 +83,9 @@ with tempfile.TemporaryDirectory() as temp:
             path.write_bytes(data)
             verify_media(path)
 badging = run(bt/"aapt2","dump","badging",apk).decode()
-require("package: name='dev.hdr210.phone.preview.dual'" in badging and
+require("package: name='dev.hdr210.phone.preview.dual.g11' versionCode='105' versionName='1.4.0-g11'" in badging and
         "launchable-activity: name='dev.hdr210.phone.CinemaActivity'" in badging and
+        "映潮 HDR210 G11 测试" in badging and
         "minSdkVersion:'26'" in badging and "targetSdkVersion:'35'" in badging, "launch or SDK")
 tree = run(bt/"aapt2","dump","xmltree",apk,"--file","AndroidManifest.xml").decode()
 require("uses-permission" not in tree and "debuggable" not in tree and "E: service" not in tree
