@@ -54,6 +54,9 @@ public class CinemaNavigationTest {
             click(root,"打开影片");
             Intent choose=shadowOf(activity).getNextStartedActivityForResult().intent;
             assertEquals(Intent.ACTION_OPEN_DOCUMENT,choose.getAction());
+            java.util.List<String> types = java.util.Arrays.asList(choose.getStringArrayExtra(Intent.EXTRA_MIME_TYPES));
+            assertTrue(types.contains("video/*") && types.contains("application/x-m2ts")
+                    && types.contains("application/x-mpegts") && types.contains("application/octet-stream"));
             assertTrue(choose.hasCategory(Intent.CATEGORY_OPENABLE));
             assertTrue((choose.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0);
             assertTrue((choose.getFlags() & Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0);

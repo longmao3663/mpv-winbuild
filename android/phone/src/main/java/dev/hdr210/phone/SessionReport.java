@@ -22,6 +22,8 @@ final class SessionReport {
     private final String kind;
     private final String display;
     private String mime = "unknown", transfer = "未标明", video = "unknown", audio = "unknown";
+    volatile boolean bdav;
+    private String audioMime = "unknown";
     private String error = "";
     private int width, height, audioTracks, textTracks, rendered, dropped, subtitlesShown;
     private boolean first, ended, audioSelected;
@@ -75,9 +77,17 @@ final class SessionReport {
 
     void tracks(Tracks tracks) {
         audioTracks = textTracks = 0;
+        audioMime = "unknown";
         audioSelected = tracks.isTypeSelected(C.TRACK_TYPE_AUDIO);
         for (Tracks.Group group : tracks.getGroups()) {
-            if (group.getType() == C.TRACK_TYPE_AUDIO) audioTracks += group.length;
+            if (group.getType() == C.TRACK_TYPE_AUDIO) {
+                audioTracks += group.length;
+                for (int i = 0; i < group.length; i++) {
+                    if (group.isTrackSelected(i) || (!audioSelected && "unknown".equals(audioMime))) {
+                        audioMime = PlaybackPolicy.codec(group.getTrackFormat(i).sampleMimeType);
+                    }
+                }
+            }
             if (group.getType() == C.TRACK_TYPE_TEXT) textTracks += group.length;
         }
     }
@@ -99,9 +109,9 @@ final class SessionReport {
 
     String summary() {
         String rate = frameRate == 0 ? "" : String.format(Locale.ROOT, "   %.2f fps", frameRate);
-        return kind + " · 系统播放\n" + sourceLabel() + rate + "\n"
+        return kind + (bdav ? " · M2TS 兼容播放\n" : " · 系统播放\n") + sourceLabel() + rate + "\n"
                 + "视频  " + mime + "  /  " + video + "\n"
-                + "音频  " + audio + "\n"
+                + "音频  " + audioMime + "  /  " + audio + "\n"
                 + "音轨 " + audioTracks + (audioSelected ? "（已选择）" : "（未选择）")
                 + "   ·   字幕轨 " + textTracks + "\n"
                 + "首帧 " + yes(first) + "   ·   到片尾 " + yes(ended)
@@ -119,6 +129,7 @@ final class SessionReport {
                     .put("path_type", "Media3_SurfaceView").put("hdr210", false)
                     .put("display_hdr_advertised", display).put("display_hdr_active", JSONObject.NULL)
                     .put("video_type", mime).put("video_decoder", video).put("audio_decoder", audio)
+                    .put("bdav_packet_conversion", bdav).put("audio_type", audioMime)
                     .put("input_transfer", transfer).put("source_fps", frameRate)
                     .put("width", width).put("height", height).put("first_frame", first)
                     .put("audio_tracks", audioTracks).put("audio_selected", audioSelected)

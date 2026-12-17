@@ -215,7 +215,8 @@ public final class CinemaActivity extends Activity implements PlayerUi.Actions {
         if (request == OPEN) {
             intent.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
             intent.putExtra(Intent.EXTRA_MIME_TYPES,
-                    new String[]{"video/*", "application/x-matroska", "application/octet-stream"});
+                    new String[]{"video/*", "application/x-matroska", "application/octet-stream",
+                            "application/x-mpegts", "application/x-m2ts"});
         }
         launchPicker(request, intent);
     }
@@ -353,7 +354,8 @@ public final class CinemaActivity extends Activity implements PlayerUi.Actions {
         report = new SessionReport(source, getWindowManager().getDefaultDisplay());
         try {
             DefaultRenderersFactory renderers = new DefaultRenderersFactory(this).setEnableDecoderFallback(true);
-            ExoPlayer p = new ExoPlayer.Builder(this, renderers).build();
+            ExoPlayer p = new ExoPlayer.Builder(this, renderers)
+                    .setMediaSourceFactory(BdavMedia.create(this, Uri.parse(source), report)).build();
             player = p;
             p.setAudioAttributes(new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
                     .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true);
@@ -423,7 +425,8 @@ public final class CinemaActivity extends Activity implements PlayerUi.Actions {
                         return;
                     }
                     if (tracks.containsType(C.TRACK_TYPE_AUDIO) && !tracks.isTypeSelected(C.TRACK_TYPE_AUDIO)) {
-                        toast("当前音轨无法解码，请尝试切换其他音轨。");
+                        toast(session.bdav ? "当前设备未提供可用的音轨解码器。请查看「音轨」或播放报告。"
+                                : "当前音轨无法解码，请尝试切换其他音轨。");
                     }
                     if (audio != AUTO) TrackMenu.apply(p, C.TRACK_TYPE_AUDIO, audio);
                     if (text != AUTO) TrackMenu.apply(p, C.TRACK_TYPE_TEXT, text);

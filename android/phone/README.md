@@ -1,6 +1,6 @@
-# 映潮 HDR210 G11 测试 · 手机版 1.4.0-g11
+# 映潮 G11 M2TS · 手机版 1.4.1-g11-m2ts
 
-独立包名 `dev.hdr210.phone.preview.dual.g11`，Android 8.0（API 26）以上。与正式手机基线、手机/TV 探针及 G7/G8 分开安装，
+独立包名 `dev.hdr210.phone.preview.dual.g11m2ts`，Android 8.0（API 26）以上。与正式手机基线、手机/TV 探针及原 G11 分开安装，
 不继承测试证书，不携带它们的原生库、着色器或配置。使用现有项目的 Media3 1.6.1，
 普通影片走 MediaCodec → 原生 SurfaceView。**默认构建不包含 HDR210 本地引擎或受限资源，HDR210 实验入口会明确显示不可用。**
 
@@ -25,6 +25,21 @@
   不传入影片、权限或用户资料；限固定 1080p 视频及 SDR 预览。未安装会显示不可用，不下载、不代装。
   本版本没有 NAS 协议、账号服务、电视专版或商业发行配置。HDR210 自选实验预览另见 `HDR210-PREVIEW.md`。
 
+## M2TS 兼容播放
+
+- 从主页「打开影片」选未加密的单个 M2TS 文件，**不是**「播放实验室」里的 HDR210 实验预览。
+  AVC / 8 位这类影片不做 HDR 映射。文件选择器没有传递后缀也可识别；外部打开仍需提供
+  `content://` 读取授权及合适 MIME。若文件管理器把视频误报为通用二进制，请用应用内选片。
+- 只在连续八个 192 字节包的偏移 4 处都符合 TS 头、且不是标准 188 字节流时启用。
+  在读取时跳过 4 字节到达时间，不整片复制、不转码；seek 在两种字节坐标间换算。
+  24 KiB 分包缓冲区和 8192 包的 PCR 探测窗口均固定上限；进度条依赖源可随机读取、长度和 PCR。
+- 对声明 AC-3 的 0x83 音轨，仅提取有独立时间戳、扩展码 0x76 和 AC-3 同步字的兼容音频；
+  声道与音频解码能力分开判定。没有将 TrueHD/Atmos 伪装成兼容音轨，不提供 PGS 图形字幕、蓝光
+  菜单、无缝多段播放或受保护光盘支持。可另挂 SRT/VTT。
+- 「更多 → 本次播放报告」可看 M2TS 兼容标识、首帧和实际音频解码器；
+  JSON 的 `bdav_packet_conversion` 仅代表包转换，`audio_type=ac3` 仅代表识别音轨。
+  验收时还要听声音、看口型、试拖动及后台恢复。没有系统解码器的机型需另配可选音频扩展。
+
 ## 本地构建和无签名检查
 
 JDK 17、Gradle 8.11.1、Android SDK 35、Build Tools 35.0.0、Python 3、ffmpeg、ffprobe。
@@ -40,6 +55,15 @@ python3 phone/tests/verify-release.py
 manifest、启动入口、DEX、权限、对齐、无签名和精确资产集合，解码两段内置视频，实测音频频率和字幕事件，
 并测试纯 Java 播放进度、断点、比例、标题和标记策略。样片可通过
 `phone/tests/make-samples.sh /path/to/new-empty-folder` 离线再生成（依赖 libx264、libx265、DejaVu 字体）。
+
+针对专用测试模拟器中已有的未加密 AVC 1080p + AC-3 5.1/48kHz 双流 BDAV 样本：
+在本地用 `ffmpeg -v error -i SAMPLE -map 0:a:1 -c copy -f ac3 - | sha256sum` 获取兼容轨摘要
+（先用 ffprobe 确定轨号）；传入同字节样本的模拟器临时路径和摘要。此项不复制样本、不签名、不安装。
+以原 APK 内的 Media3 复现默认解析错误，然后检查修复的样本、关键帧、音频 SHA 和中点定位。
+
+```sh
+phone/tests/avd/run-bdav-contract.sh emulator-5554 /data/local/tmp/test.m2ts "$AC3_SHA256"
+```
 
 ## 仅在单独获得本地签名和模拟器验证许可后
 
@@ -63,6 +87,8 @@ python3 phone/tests/smoke-emulator.py emulator-5554
 执行 `phone/tests/jvm/run.sh`。脚本复制源码到独立临时目录做 JVM 测试，
 不改变常规构建依赖，不签名、不安装、不访问设备。已缓存时可加 `--offline`；
 `CINEMA_JVM_CACHE` 指定已经准备好的 Robolectric Maven 缓存。
-覆盖启动窗口初始化、系统选片 Intent、无授权来源拒绝、实验室进入播放页和报告页、
+`BDAV_SAMPLE` 指定本机可直接读的同格式录制样本、`BDAV_AC3_SHA256` 指定独立抽轨摘要时，
+会再用同一套验收对该样本做本机全长抽轨；缺省跳过外部样本。常规项覆盖普通文件字节不变、
+独立字幕源、首读为非整包 seek、跨包 PES，及启动窗口初始化、系统选片 Intent、无授权来源拒绝、实验室进入播放页和报告页、
 历史容量与删除、诊断脱敏、横竖屏控件渲染与画面比例。
 生成的三张 PNG 是 JVM 控件布局预览，不是视频解码截图。JVM 不替代手机模拟器和真机验收。

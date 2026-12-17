@@ -10,9 +10,9 @@ from pathlib import Path
 PHONE=Path(__file__).resolve().parents[1]
 APP=PHONE/"src/main"
 RECORDS=APP/"resources/META-INF/hdr210"
-APPLICATION_ID="dev.hdr210.phone.preview.dual.g11"
-VERSION_CODE=105
-VERSION_NAME="1.4.0-g11"
+APPLICATION_ID="dev.hdr210.phone.preview.dual.g11m2ts"
+VERSION_CODE=106
+VERSION_NAME="1.4.1-g11-m2ts"
 MODES={
     "SDR": ("preview-pins.tsv","owner-hdr210-preview","libhdr210_preview.so","NativePreview",
             "9f7d1c7df7d9335472492838176cfe83eddc6d929aeda10411ff01b2e90f1fc7"),
@@ -94,7 +94,7 @@ def archive(path,apk_tools):
     header=f"package: name='{APPLICATION_ID}' versionCode='{VERSION_CODE}' versionName='{VERSION_NAME}'"
     if (not badging.startswith(header) or "minSdkVersion:'26'" not in badging or "targetSdkVersion:'35'" not in badging
             or "launchable-activity: name='dev.hdr210.phone.CinemaActivity'" not in badging
-            or "映潮 HDR210 G11 测试" not in badging):
+            or "映潮 G11 M2TS" not in badging):
         raise ValueError("unsigned install identity, API or launcher is unexpected")
     manifest=subprocess.check_output([apk_tools/"aapt2","dump","xmltree",path,"--file","AndroidManifest.xml"],text=True)
     if (APPLICATION_ID not in manifest or any(x in manifest for x in

@@ -10,14 +10,14 @@ cp "$project"/{build.gradle,gradle.properties} "$dest/"
 sed '/^include .:app./d' "$project/settings.gradle" > "$dest/settings.gradle"
 cp "$project/phone/build.gradle" "$dest/phone/"
 cp -R "$project/phone/src/main" "$dest/phone/src/"
-cp "$tests"/*.java "$dest/phone/src/test/java/dev/hdr210/phone/"
+cp "$tests"/*.java "$tests/../avd/BdavMediaContract.java" "$dest/phone/src/test/java/dev/hdr210/phone/"
 cat >> "$dest/phone/build.gradle" <<'GRADLE'
 android {
     testOptions {
         unitTests {
             includeAndroidResources = true
             all {
-                maxHeapSize = '1g'
+                maxHeapSize = System.getenv('CINEMA_JVM_HEAP') ?: '1g'
                 systemProperty 'robolectric.dependency.repo.url','https://repo.maven.apache.org/maven2'
                 systemProperty 'maven.repo.local', System.getenv('CINEMA_JVM_CACHE') ?: new File(
                         gradle.gradleUserHomeDir, 'cinema-robolectric').absolutePath

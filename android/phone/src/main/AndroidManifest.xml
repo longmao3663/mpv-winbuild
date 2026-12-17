@@ -32,6 +32,8 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:scheme="content" android:mimeType="video/*" />
+                <data android:scheme="content" android:mimeType="application/x-mpegts" />
+                <data android:scheme="content" android:mimeType="application/x-m2ts" />
             </intent-filter>
         </activity>
     </application>

@@ -41,7 +41,7 @@ done
     python3 -B phone/tests/stage-g11-owner-inputs.py "$old" "$sdr" "$main"
     python3 -B phone/tests/verify-dual-inputs.py inputs "$main" "$llvm"
     gradle --offline --no-daemon --max-workers=2 --console=plain -Phdr210ControllerPhases=true :phone:assembleRelease
-    apk="$out/HDR210-G11-1.4.0-owner-unsigned.apk"
+    apk="$out/HDR210-G11-M2TS-1.4.1-owner-unsigned.apk"
     cp -- phone/build/outputs/apk/release/phone-release-unsigned.apk "$apk"
     python3 -B phone/tests/verify-dual-inputs.py archive "$apk" "$ANDROID_HOME/build-tools/35.0.0"
     sha256sum "$apk" | tee "$out/SHA256SUMS"

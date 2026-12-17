@@ -9,11 +9,11 @@ android {
     namespace 'dev.hdr210.phone'
     compileSdk 35
     defaultConfig {
-        applicationId 'dev.hdr210.phone.preview.dual.g11'
+        applicationId 'dev.hdr210.phone.preview.dual.g11m2ts'
         minSdk 26
         targetSdk 35
-        versionCode 105
-        versionName '1.4.0-g11'
+        versionCode 106
+        versionName '1.4.1-g11-m2ts'
         buildConfigField 'boolean', 'HDR210_CONTROLLER_PHASES', controllerPhases
     }
     buildFeatures { buildConfig true }

@@ -2,7 +2,7 @@
 
 ## 入口与范围
 
-**映潮 HDR210 G11 测试**是单独的安装包 `dev.hdr210.phone.preview.dual.g11`，不升级、不替换
+**映潮 G11 M2TS**是单独的安装包 `dev.hdr210.phone.preview.dual.g11m2ts`，不升级、不替换
 既有系统播放器、`preview` 或 `preview.metrics`。首页/播放中 →「播放实验室」→「03 自选片源 · HDR210 实验预览」。
 首次可用版本测试目标是荣耀 ELI-AN00：Android 13+ ARM64、Qualcomm `c2.qti.hevc.decoder`、
 Vulkan/WSI 能力和真实 P010 输出都必须通过检查。**默认未签名构建不含本地 native 引擎或保护资源。**
@@ -120,11 +120,11 @@ JNI 接口的 SDR 原生库时，诊断构建可通过
 时整个节点省略；原 v1 提交/呈现口径不变。比较优化前后必须使用
 同样的配置，不能把额外计时开销当性能结果。
 
-## 1.4.0-g11 · 独立本地候选
+## 1.4.1-g11-m2ts · 独立本地候选
 
-本机可并存 **映潮 HDR210 G11 测试**（`dev.hdr210.phone.preview.dual.g11`）
-与 1.3（`dev.hdr210.phone.preview.dual`），不要求卸载旧包。普通播放和 JNI
-Java 命名空间不变。普通干净构建仍无本地 SDK 资源或库。
+本机可并存 **映潮 G11 M2TS**（`dev.hdr210.phone.preview.dual.g11m2ts`）
+与原 G11（`dev.hdr210.phone.preview.dual.g11`）、1.3（`dev.hdr210.phone.preview.dual`），不要求卸载旧包。普通播放新增 BDAV 兼容读取；
+HDR210 的输入约束及 JNI Java 命名空间不变。普通干净构建仍无本地 SDK 资源或库。
 
 本次本机汇总：
 

@@ -47,7 +47,10 @@ def verify_media(path):
 with tempfile.TemporaryDirectory() as temp:
     folder = Path(temp)
     run("javac", "-encoding", "UTF-8", "-d", folder, here/"tests/PolicyTest.java",
-        here/"src/main/java/dev/hdr210/phone/PlaybackPolicy.java")
+        here/"src/main/java/dev/hdr210/phone/PlaybackPolicy.java",
+        here/"src/main/java/dev/hdr210/phone/BdavStream.java",
+        here/"src/main/java/dev/hdr210/phone/BdavPes.java", here/"tests/BdavStreamTest.java")
+    print(run("java", "-Xmx48m", "-cp", folder, "dev.hdr210.phone.BdavStreamTest").decode().strip())
     print(run("java", "-cp", folder, "dev.hdr210.phone.PolicyTest").decode().strip())
     with zipfile.ZipFile(apk) as z:
         require(z.testzip() is None and len(z.namelist()) == len(set(z.namelist())), "zip integrity")
@@ -59,6 +62,8 @@ with tempfile.TemporaryDirectory() as temp:
         dex = b"".join(z.read(n) for n in z.namelist() if re.fullmatch(r"classes\d*\.dex",n))
         for expected in (b"Ldev/hdr210/phone/CinemaActivity;", b"Ldev/hdr210/phone/SessionReport;",
                          b"Landroidx/media3/exoplayer/ExoPlayer;", b"setVideoSurfaceView",
+                         b"Ldev/hdr210/phone/BdavMedia;", b"Ldev/hdr210/phone/BdavStream;",
+                         b"Ldev/hdr210/phone/BdavPes;", b"bdav_packet_conversion", b"audio_type",
                          b"android.intent.action.OPEN_DOCUMENT", b"android.intent.action.CREATE_DOCUMENT",
                          b"Ldev/hdr210/phone/TrackMenu;", b"Ldev/hdr210/phone/Library;",
                          b"Ldev/hdr210/preview/PreviewActivity;", b"Ldev/hdr210/preview/NativePreview;",
@@ -83,9 +88,9 @@ with tempfile.TemporaryDirectory() as temp:
             path.write_bytes(data)
             verify_media(path)
 badging = run(bt/"aapt2","dump","badging",apk).decode()
-require("package: name='dev.hdr210.phone.preview.dual.g11' versionCode='105' versionName='1.4.0-g11'" in badging and
+require("package: name='dev.hdr210.phone.preview.dual.g11m2ts' versionCode='106' versionName='1.4.1-g11-m2ts'" in badging and
         "launchable-activity: name='dev.hdr210.phone.CinemaActivity'" in badging and
-        "映潮 HDR210 G11 测试" in badging and
+        "映潮 G11 M2TS" in badging and
         "minSdkVersion:'26'" in badging and "targetSdkVersion:'35'" in badging, "launch or SDK")
 tree = run(bt/"aapt2","dump","xmltree",apk,"--file","AndroidManifest.xml").decode()
 require("uses-permission" not in tree and "debuggable" not in tree and "E: service" not in tree
@@ -95,7 +100,8 @@ private_activity = next(block for block in activity_blocks if '"dev.hdr210.previ
 require(re.search(r":exported\([^)]+\)=false", private_activity) and
         "E: intent-filter" not in private_activity, "preview must not be exported")
 for word in ("dev.hdr210.stream1080","dev.hdr210.g8motion","android.intent.action.VIEW",
-        "android.intent.action.MAIN","android.intent.category.LAUNCHER",'"content"', '"video/*"'):
+        "android.intent.action.MAIN","android.intent.category.LAUNCHER",'"content"', '"video/*"',
+        '"application/x-mpegts"', '"application/x-m2ts"'):
     require(word in tree, f"missing {word}")
 require(re.search(r":allowBackup\([^)]+\)=false", tree) and ":dataExtractionRules" in tree, "private history")
 run(bt/"zipalign", "-c","4",apk)

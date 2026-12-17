@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">映潮 HDR210 G11 测试</string>
+    <string name="app_name">映潮 G11 M2TS</string>
     <style name="Cinema" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">#090F17</item>
         <item name="android:statusBarColor">#090F17</item>

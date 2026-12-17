@@ -6,7 +6,7 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 
-package = 'dev.hdr210.phone.preview.dual.g11'
+package = 'dev.hdr210.phone.preview.dual.g11m2ts'
 component = package + '/dev.hdr210.phone.CinemaActivity'
 if len(sys.argv) != 2 or not re.fullmatch(r'emulator-\d+', sys.argv[1]):
     sys.exit('Usage: smoke-emulator.py emulator-SERIAL  (empty test AVD, app installed)')
