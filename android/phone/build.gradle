@@ -26,6 +26,8 @@ android {
     }
     if (ac3Dir != null) {
         sourceSets.main.java.srcDir new File(ac3Dir, 'java')
+        // Opt in only inside the optional FFmpeg extension package.
+        sourceSets.main.java.srcDir file('compat-ac3/java')
         sourceSets.main.jniLibs.srcDir new File(ac3Dir, 'jniLibs')
         sourceSets.main.resources.srcDir new File(ac3Dir, 'resources')
     }

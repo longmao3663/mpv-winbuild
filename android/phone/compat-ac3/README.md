@@ -66,6 +66,11 @@ FFmpeg source and build/replacement instructions, and check separate codec and
 product distribution requirements. Media3 extension Java/JNI is Apache-2.0.
 Nothing in this isolated prototype authorizes packaging or publication.
 
+Keep the checked-in `compat-ac3/java/.../package-info.java` in the same opt-in
+source set as the four pinned Java files. It explicitly acknowledges Media3's
+unstable API marker only in the FFmpeg extension package, without editing the
+upstream source hashes or suppressing lint checks elsewhere.
+
 ## Testing
 
 Supply `test/probe-avd.sh emulator-PORT FFMPEG_BUILD_OUT JAR_DIR` with already

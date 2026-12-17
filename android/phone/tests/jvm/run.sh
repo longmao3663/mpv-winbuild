@@ -10,6 +10,8 @@ cp "$project"/{build.gradle,gradle.properties} "$dest/"
 sed '/^include .:app./d' "$project/settings.gradle" > "$dest/settings.gradle"
 cp "$project/phone/build.gradle" "$dest/phone/"
 cp -R "$project/phone/src/main" "$dest/phone/src/"
+mkdir -p "$dest/phone/compat-ac3"
+cp -R "$project/phone/compat-ac3/java" "$dest/phone/compat-ac3/"
 cp "$tests"/*.java "$tests/../avd/BdavMediaContract.java" "$dest/phone/src/test/java/dev/hdr210/phone/"
 cat >> "$dest/phone/build.gradle" <<'GRADLE'
 android {
