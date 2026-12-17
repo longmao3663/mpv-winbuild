@@ -13,7 +13,7 @@ DEPS=$(realpath "$3")
 [[ "$(adb -s "$SER" shell getprop ro.product.cpu.abi | tr -d '\r')" == x86_64 ]]
 grep -Fx 'ABI x86_64' "$FFMPEG/metadata/source-versions.txt" >/dev/null
 HERE=$(cd "$(dirname "$0")" && pwd)
-DIR=$(mktemp -d /tmp/hdr210-ac3-probe.XXXXXX)
+DIR=$(mktemp -d "${TMPDIR:-/tmp}/hdr210-ac3-probe.XXXXXX")
 APK="$DIR/probe.jar"
 mkdir -p "$DIR/classes"
 shopt -s nullglob
