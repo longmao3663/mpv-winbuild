@@ -1,6 +1,9 @@
 package dev.hdr210.phone;
 
+import android.media.MediaCodec;
+import android.media.MediaFormat;
 import android.net.Uri;
+import java.nio.ByteBuffer;
 import androidx.media3.common.C;
 import androidx.media3.common.DataReader;
 import androidx.media3.common.Format;
@@ -18,7 +21,7 @@ import java.security.MessageDigest;
 import java.util.*;
 
 /**
- * Runs the APK's actual Media3 adapter on ART with a seekable local input, not a decoder.
+ * Runs the APK's actual Media3 adapter; optional AVC byte-buffer decoding on an AVD.
  * Input: unencrypted AVC + interleaved TrueHD/AC-3 BDAV, optional SHA256 of demuxed AC-3.
  */
 public final class BdavMediaContract {
@@ -58,8 +61,80 @@ public final class BdavMediaContract {
         }
     }
 
+    /** Test-only: collect two seconds of actual demuxed Annex B units, bounded under invalid input. */
+    private static final class VideoWitness {
+        final ByteArrayOutputStream pending = new ByteArrayOutputStream();
+        final List<byte[]> frames = new ArrayList<>();
+        final List<Long> times = new ArrayList<>();
+        int bytes;
+        void append(byte[] data, int start, int n) {
+            if (frames.size() == 48) return;
+            require(n <= 24*1024*1024 - bytes, "witness bytes");
+            pending.write(data, start, n);
+            bytes += n;
+        }
+        void sample(long pts, int flags, int n, int offset) {
+            if (frames.size() == 48) return;
+            byte[] all = pending.toByteArray();
+            require(n > 0 && offset >= 0 && n <= all.length-offset, "sample bounds");
+            if (!frames.isEmpty() || (flags & C.BUFFER_FLAG_KEY_FRAME) != 0) {
+                frames.add(Arrays.copyOfRange(all,all.length-offset-n,all.length-offset));
+                times.add(pts);
+            }
+            pending.reset();
+            pending.write(all, all.length-offset, offset);
+        }
+        void decode(Format input) throws Exception {
+            require(frames.size() == 48, "two seconds of video required");
+            MediaFormat f = MediaFormat.createVideoFormat(input.sampleMimeType, input.width, input.height);
+            for (int i=0; i<input.initializationData.size(); i++) {
+                f.setByteBuffer("csd-" + i, ByteBuffer.wrap(input.initializationData.get(i)));
+            }
+            MediaCodec decoder = MediaCodec.createDecoderByType(input.sampleMimeType);
+            int queued = 0, pictures = 0;
+            boolean eos = false;
+            long bytes = 0;
+            try {
+                decoder.configure(f, null, null, 0);
+                decoder.start();
+                MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+                for (int attempt=0; attempt<1200 && !eos; attempt++) {
+                    if (queued <= frames.size()) {
+                        int index = decoder.dequeueInputBuffer(15_000);
+                        if (index >= 0) {
+                            if (queued < frames.size()) {
+                                byte[] frame = frames.get(queued);
+                                decoder.getInputBuffer(index).put(frame);
+                                decoder.queueInputBuffer(index, 0, frame.length, times.get(queued), 0);
+                            } else {
+                                decoder.queueInputBuffer(index, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                            }
+                            queued++;
+                        }
+                    }
+                    int index = decoder.dequeueOutputBuffer(info, 15_000);
+                    if (index >= 0) {
+                        if (info.size > 0) {
+                            pictures++;
+                            bytes += info.size;
+                        }
+                        eos = (info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
+                        decoder.releaseOutputBuffer(index, false);
+                    }
+                }
+                MediaFormat out = decoder.getOutputFormat();
+                System.out.println("Codec=" + decoder.getName() + " pictures=" + pictures + "/48 bytes="
+                        + bytes + " output=" + out.getInteger(MediaFormat.KEY_WIDTH) + "x"
+                        + out.getInteger(MediaFormat.KEY_HEIGHT) + " eos=" + eos);
+                require(eos && pictures == frames.size() && bytes >= 48L*1920*1080, "AVC outputs");
+                System.out.println("PASS MediaCodec AVC output buffers; no Surface or real-time claim");
+            } finally { decoder.release(); }
+        }
+    }
+
     private static final class Sink implements TrackOutput {
         Format format;
+        VideoWitness witness;
         final MessageDigest sha;
         int samples, keys;
         long firstUs, lastUs;
@@ -71,14 +146,19 @@ public final class BdavMediaContract {
         @Override public int sampleData(DataReader reader, int n, boolean eof, int part) throws IOException {
             byte[] data = new byte[Math.min(4096,n)];
             int got = reader.read(data, 0, data.length);
-            if (got > 0) sha.update(data,0,got);
+            if (got > 0) {
+                sha.update(data,0,got);
+                if (witness != null) witness.append(data,0,got);
+            }
             return got;
         }
         @Override public void sampleData(ParsableByteArray b, int n, int part) {
             sha.update(b.getData(), b.getPosition(), n);
+            if (witness != null) witness.append(b.getData(), b.getPosition(), n);
             b.skipBytes(n);
         }
         @Override public void sampleMetadata(long time, int flags, int n, int offset, CryptoData crypto) {
+            if (witness != null) witness.sample(time,flags,n,offset);
             if (samples++ == 0) firstUs = time;
             lastUs = time;
             if ((flags & C.BUFFER_FLAG_KEY_FRAME) != 0) keys++;
@@ -134,6 +214,7 @@ public final class BdavMediaContract {
         BdavMedia media = new BdavMedia(URI, () -> new Local(args[0]));
         DataSource source = media.createDataSource();
         Output out = new Output();
+        if (args.length > 2 && "--avc".equals(args[2])) out.video.witness = new VideoWitness();
         PositionHolder h = new PositionHolder();
         BundledExtractorsAdapter adapter = new BundledExtractorsAdapter(media);
         try {
@@ -178,6 +259,7 @@ public final class BdavMediaContract {
             require(v.samples > frames && a.samples > audio, "midpoint audio/video recovery");
             require(Math.abs(v.lastUs - time) < 2_000_000 && Math.abs(a.lastUs - time) < 2_000_000, "seek tolerance");
             System.out.println("PASS actual Media3 demux and midpoint seek; no decoder or panel claim");
+            if (v.witness != null) v.witness.decode(v.format);
         } finally {
             source.close();
             adapter.release();
