@@ -72,6 +72,9 @@ for so in "$RUNTIME"/lib*.so; do
     "$TC/llvm-readelf" -W -l "$so" | awk '$1=="LOAD" {n++; if ($NF!="0x4000") bad=1} END {exit (!n||bad)}'
 done > "$META/elf.txt"
 cp "$SRC"/COPYING.LGPLv2.1 "$META/FFmpeg-LICENSE.txt"
+curl --fail --silent --show-error --location --max-time 30 \
+    "https://raw.githubusercontent.com/androidx/media/$MEDIA3/LICENSE" \
+    -o "$META/Media3-LICENSE.txt"
 printf 'FFmpeg %s\nMedia3 %s\nABI %s\nNDK %s\n' "$PIN" "$MEDIA3" "$ABI" "$("$TC/$target-clang" --version | head -1)" > "$META/source-versions.txt"
 (cd "$RUNTIME"; sha256sum lib*.so) > "$META/runtime.sha256"
 (cd "$META"; sha256sum *.java ffmpeg_jni.cc) > "$META/extension-sources.sha256"
