@@ -32,14 +32,18 @@ fi
 META="$OUT/metadata"
 BUILD="$OUT/object"
 RUNTIME="$OUT/runtime"
+INSTALL="$OUT/install"
 [[ -x "$TC/$target-clang" ]]
+export PATH="$TC:$PATH"
 cd "$BUILD"
+# FFmpeg embeds the configure command in its public *_configuration() strings.
+# Keep host usernames/workspace locations out of those strings.
 "$SRC/configure" \
-    --prefix="$RUNTIME" --libdir="$RUNTIME" --target-os=android \
+    --prefix=/usr --libdir=/usr/lib --target-os=android \
     --arch="$arch" --enable-cross-compile \
-    --cc="$TC/$target-clang" --cxx="$TC/$target-clang++" \
-    --ar="$TC/llvm-ar" --nm="$TC/llvm-nm" --ranlib="$TC/llvm-ranlib" \
-    --strip="$TC/llvm-strip" --enable-shared --disable-static \
+    --cc="$target-clang" --cxx="$target-clang++" \
+    --ar=llvm-ar --nm=llvm-nm --ranlib=llvm-ranlib \
+    --strip=llvm-strip --enable-shared --disable-static \
     --build-suffix=_hdr210_ac3 --disable-symver --enable-pic \
     --extra-ldflags="-Wl,-z,max-page-size=16384,-z,common-page-size=16384" \
     --disable-doc --disable-programs --disable-network --disable-debug \
@@ -53,7 +57,10 @@ awk '$1=="#define" && $2 ~ /_DECODER$/ && $3 == 1 {print $2}' config_components.
 test "$(awk '$1=="#define" && $2 ~ /_DECODER$/ && $3 == 1 {print $2}' config_components.h | wc -l)" = 1
 grep -E '^#define CONFIG_(GPL|NONFREE|VERSION3) 0$' config.h
 nice -n 12 make -j1
-make -j1 install-libs
+make -j1 install-libs DESTDIR="$INSTALL"
+for lib in avcodec avutil swresample; do
+    cp "$INSTALL/usr/lib/lib${lib}_hdr210_ac3.so" "$RUNTIME/"
+done
 find "$RUNTIME" -maxdepth 1 -type f -name 'lib*.so' -printf '%f\n'
 for item in FfmpegAudioRenderer FfmpegAudioDecoder FfmpegDecoderException FfmpegLibrary; do
     curl --fail --silent --show-error --location --max-time 30 \
@@ -68,6 +75,16 @@ curl --fail --silent --show-error --location --max-time 30 \
     -L "$RUNTIME" -lavcodec_hdr210_ac3 -lswresample_hdr210_ac3 -lavutil_hdr210_ac3 \
     -llog -o "$RUNTIME/libffmpegJNI.so"
 for so in "$RUNTIME"/lib*.so; do
+    if LC_ALL=C strings -a "$so" | grep -E '/(home|Users)/' >/dev/null; then
+        echo "Host user path was embedded in $(basename "$so")" >&2
+        exit 1
+    fi
+    for path in "$SRC" "$OUT" "$TC"; do
+        if LC_ALL=C strings -a "$so" | grep -F "$path" >/dev/null; then
+            echo "Host build path was embedded in $(basename "$so")" >&2
+            exit 1
+        fi
+    done
     "$TC/llvm-readelf" -W -h -l -d "$so"
     "$TC/llvm-readelf" -W -l "$so" | awk '$1=="LOAD" {n++; if ($NF!="0x4000") bad=1} END {exit (!n||bad)}'
 done > "$META/elf.txt"
