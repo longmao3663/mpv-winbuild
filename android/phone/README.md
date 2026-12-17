@@ -92,3 +92,12 @@ python3 phone/tests/smoke-emulator.py emulator-5554
 独立字幕源、首读为非整包 seek、跨包 PES，及启动窗口初始化、系统选片 Intent、无授权来源拒绝、实验室进入播放页和报告页、
 历史容量与删除、诊断脱敏、横竖屏控件渲染与画面比例。
 生成的三张 PNG 是 JVM 控件布局预览，不是视频解码截图。JVM 不替代手机模拟器和真机验收。
+
+## 可选 AC-3 兼容音频
+
+ARM64 本地候选可在构建时选择 `compat-ac3` 模块，详见其 README。默认干净构建不包含此扩展。
+启用后仍由系统解码优先；没有合适 AC-3 解码能力时，Media3 可选用仅含 AC-3 解码器的
+FFmpeg 扩展输出 PCM。是否用了软解请看实际报告的 `audio_decoder`（如 `ffmpeg…-ac3`），
+不能只看“已选择”。软解 5.1 输入不等于扬声器实际 5.1，更不是 TrueHD / Atmos 直通。
+AVD 抽轨命令追加 `--avc` 时，另将前 48 个可解码 AVC 样本送入 MediaCodec，
+核对解码输出缓冲区与 EOS，不把它当作视频画面或手机流畅度验收。

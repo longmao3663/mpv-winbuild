@@ -5,6 +5,13 @@ if (!(controllerPhases in ['true', 'false'])) {
     throw new GradleException('hdr210ControllerPhases must be true or false')
 }
 
+// Optional, previously verified extension only. No bundled decoder in the default build.
+def ac3Dir = providers.gradleProperty('bdavAc3Dir').orNull
+if (ac3Dir != null && (!new File(ac3Dir).isAbsolute() ||
+        !new File(ac3Dir, 'resources/META-INF/yingchao-ac3/runtime.sha256').isFile())) {
+    throw new GradleException('Use compat-ac3/stage.py and an absolute staged bdavAc3Dir')
+}
+
 android {
     namespace 'dev.hdr210.phone'
     compileSdk 35
@@ -15,6 +22,12 @@ android {
         versionCode 106
         versionName '1.4.1-g11-m2ts'
         buildConfigField 'boolean', 'HDR210_CONTROLLER_PHASES', controllerPhases
+        buildConfigField 'boolean', 'BDAV_AC3', String.valueOf(ac3Dir != null)
+    }
+    if (ac3Dir != null) {
+        sourceSets.main.java.srcDir new File(ac3Dir, 'java')
+        sourceSets.main.jniLibs.srcDir new File(ac3Dir, 'jniLibs')
+        sourceSets.main.resources.srcDir new File(ac3Dir, 'resources')
     }
     buildFeatures { buildConfig true }
     compileOptions {
@@ -24,7 +37,8 @@ android {
     packaging {
         jniLibs {
             // Preserve build witness hashes in authorized owner-local assemblies.
-            keepDebugSymbols += ["**/libhdr210_preview.so", "**/libhdr210_hdrpreview.so"]
+            keepDebugSymbols += ["**/libhdr210_preview.so", "**/libhdr210_hdrpreview.so",
+                                 "**/libffmpegJNI.so", "**/lib*_hdr210_ac3.so"]
         }
     }
     // No signing configuration. Do not create or use a debug identity for this module.
@@ -34,6 +48,7 @@ android {
 }
 
 dependencies {
+    if (ac3Dir != null) compileOnly 'org.checkerframework:checker-qual:3.43.0'
     // Match the runtime annotation version resolved by Media3.
     compileOnly 'androidx.annotation:annotation'
     implementation 'androidx.annotation:annotation-experimental:1.3.1'

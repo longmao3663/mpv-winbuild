@@ -2,8 +2,8 @@
 # Owner-local build only. This never invokes apk signing, adb, upload or sharing.
 set -euo pipefail
 umask 077
-[[ $# == 4 ]] || {
-    echo "usage: $0 PREVIOUS_VERIFIED_PRIVATE_MAIN SDR_SK24_SO NDK_LLVM_BIN NEW_LOCAL_OUTPUT" >&2
+[[ $# == 4 || $# == 5 ]] || {
+    echo "usage: $0 PREVIOUS_VERIFIED_PRIVATE_MAIN SDR_SK24_SO NDK_LLVM_BIN NEW_LOCAL_OUTPUT [ARM64_AC3_BUILD]" >&2
     exit 2
 }
 root="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
@@ -11,6 +11,9 @@ root="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 old="$1"
 sdr="$2"
 llvm="$3"
+ac3=${5:-}
+[[ -z "$ac3" || "$ac3" = /* ]] || { echo 'use an absolute AC-3 build path' >&2; exit 2; }
+flags=(--offline --no-daemon --max-workers=1 '-Dorg.gradle.jvmargs=-Xmx480m -XX:ActiveProcessorCount=2 -Dfile.encoding=UTF-8' --console=plain)
 [[ "$old" = /* && "$sdr" = /* && "$llvm" = /* ]] || {
     echo "private input paths and NDK bin directory must be absolute" >&2; exit 2
 }
@@ -32,7 +35,7 @@ for tree in bare private; do
 done
 (
     cd "$out/bare/android"
-    gradle --offline --no-daemon --max-workers=2 --console=plain :phone:assembleRelease
+    gradle "${flags[@]}" :phone:assembleRelease
     python3 -B phone/tests/verify-release.py
 ) 2>&1 | tee "$out/bare-build.log"
 (
@@ -40,9 +43,15 @@ done
     main="$PWD/phone/src/main"
     python3 -B phone/tests/stage-g11-owner-inputs.py "$old" "$sdr" "$main"
     python3 -B phone/tests/verify-dual-inputs.py inputs "$main" "$llvm"
-    gradle --offline --no-daemon --max-workers=2 --console=plain -Phdr210ControllerPhases=true :phone:assembleRelease
+    extra=()
+    if [[ -n "$ac3" ]]; then
+        python3 -B phone/compat-ac3/stage.py "$ac3" "$llvm" arm64-v8a "$out/ac3"
+        flags+=("-PbdavAc3Dir=$out/ac3")
+        extra+=(--ac3-stage "$out/ac3")
+    fi
+    gradle "${flags[@]}" -Phdr210ControllerPhases=true :phone:assembleRelease
     apk="$out/HDR210-G11-M2TS-1.4.1-owner-unsigned.apk"
     cp -- phone/build/outputs/apk/release/phone-release-unsigned.apk "$apk"
-    python3 -B phone/tests/verify-dual-inputs.py archive "$apk" "$ANDROID_HOME/build-tools/35.0.0"
+    python3 -B phone/tests/verify-dual-inputs.py archive "$apk" "$ANDROID_HOME/build-tools/35.0.0" "${extra[@]}"
     sha256sum "$apk" | tee "$out/SHA256SUMS"
 ) 2>&1 | tee "$out/private-build.log"

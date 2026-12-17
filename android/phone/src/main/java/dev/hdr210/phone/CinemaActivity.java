@@ -354,6 +354,10 @@ public final class CinemaActivity extends Activity implements PlayerUi.Actions {
         report = new SessionReport(source, getWindowManager().getDefaultDisplay());
         try {
             DefaultRenderersFactory renderers = new DefaultRenderersFactory(this).setEnableDecoderFallback(true);
+            if (BuildConfig.BDAV_AC3) {
+                // Keep platform decoding first. The optional extension only has an AC-3 decoder.
+                renderers.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON);
+            }
             ExoPlayer p = new ExoPlayer.Builder(this, renderers)
                     .setMediaSourceFactory(BdavMedia.create(this, Uri.parse(source), report)).build();
             player = p;

@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import re
+import runpy
 import subprocess
 import zipfile
 from pathlib import Path
@@ -64,7 +65,7 @@ def inputs(cwd, nm, readelf):
             raise ValueError(f"{mode}: wrong ABI or load alignment")
         print(f"{mode}: verified 25 assets, ARM64 ELF SHA, 16 KiB LOAD, expected {len(expected_sym)} JNI exports")
 
-def archive(path,apk_tools):
+def archive(path,apk_tools,ac3_stage=None):
     if path.is_symlink():
         raise ValueError("do not validate a linked archive")
     with zipfile.ZipFile(path) as z:
@@ -72,6 +73,9 @@ def archive(path,apk_tools):
             raise ValueError("invalid archive")
         assets={"assets/av-test.mp4","assets/pq-test.mp4"}
         libs=set()
+        if ac3_stage is not None:
+            verify=runpy.run_path(str(PHONE/"compat-ac3/verify.py"))["verify"]
+            libs.update(verify(z,ac3_stage,"arm64-v8a"))
         for manifest,directory,lib,_,sha in MODES.values():
             for n,key in pins(manifest).items():
                 label=f"assets/{directory}/{n}"
@@ -118,8 +122,9 @@ if __name__=="__main__":
     a=s.add_parser("archive")
     a.add_argument("unsigned_apk",type=Path)
     a.add_argument("android_build_tools_35",type=Path)
+    a.add_argument("--ac3-stage",type=Path,help="require the verified optional ARM64 AC-3 extension")
     args=p.parse_args()
     if args.task=="inputs":
         inputs(args.private_main,args.ndk_llvm_bin/"llvm-nm",args.ndk_llvm_bin/"llvm-readelf")
     else:
-        archive(args.unsigned_apk,args.android_build_tools_35)
+        archive(args.unsigned_apk,args.android_build_tools_35,args.ac3_stage)
