@@ -98,11 +98,13 @@ def copy_runtime(root, binary, build_links, shared, extra, execute, log):
     # glibc, libstdc++ or an accidentally found compiler runtime.
     for name, file in build_links.items():
         require(re.fullmatch(r"[\w.+-]+\.so(?:\.[\w.+-]+)?", name), f"Unexpected ELF SONAME: {name}")
-        if name in shared or name == "libmpv.so.2":
+        if name in shared or name == "libmpv.so.2" or NON_PORTABLE_PATTERNS.match(name):
+            # Meson may pin a build-time Vulkan/GL loader via RUNPATH. Do
+            # not stage it. The clean relocated ldd -r below requires the
+            # target OS copy to satisfy every needed symbol instead.
             continue
         system = any(file.is_relative_to(prefix) for prefix in PLATFORM_PREFIXES)
         if name in extra or not system:
-            require(not NON_PORTABLE_PATTERNS.match(name), f"{name} must come from the target OS")
             target = destination / name
             if not target.exists():
                 shutil.copyfile(file, target)
