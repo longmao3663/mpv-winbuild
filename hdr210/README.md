@@ -2,6 +2,8 @@
 
 从 mpv-winbuild 根目录使用 PowerShell 7。默认目标为 D3D11、静态 Lua 5.2.4、内嵌 CivetWeb 与 V5 页面。Vulkan 目标同时编入 D3D11 和 Vulkan，并设置 Vulkan 硬解与呈现。
 
+需要同时构建独立播放器和应用可调用的 DLL / .so？看 [双产物构建](DUAL-ARTIFACTS.md)。
+
 ## 准备
 
 使用原生 Windows x64 MinGW-w64 UCRT64 的 gcc、ar、windres 和 objdump，另需 Git、Python 3.14、CMake 3.20+、Meson 1.3+、Ninja 及 Windows 系统 D3DCompiler_47.dll。首次拉取需要能读取 longmao3663 下三个私有仓库的 GitHub 凭据。请使用 Git Credential Manager 登录。
