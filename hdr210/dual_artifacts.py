@@ -35,8 +35,15 @@ def output(*args, **kwargs):
 
 
 def inventory(root, exclude=()):
-    return {p.relative_to(root).as_posix(): sha(p) for p in sorted(root.rglob("*"))
-            if p.is_file() and p.relative_to(root).as_posix() not in exclude}
+    files = {}
+    for path in sorted(root.rglob("*")):
+        name = path.relative_to(root).as_posix()
+        if path.is_symlink():
+            require(path.resolve(strict=True).is_relative_to(root.resolve()),
+                    f"Symlink exits package: {name}")
+        if path.is_file() and name not in exclude:
+            files[name] = sha(path)
+    return files
 
 
 def publish_manifest(root, **meta):

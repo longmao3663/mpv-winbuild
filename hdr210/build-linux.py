@@ -98,7 +98,9 @@ def copy_runtime(root, binary, build_links, shared, extra, execute, log):
     # glibc, libstdc++ or an accidentally found compiler runtime.
     for name, file in build_links.items():
         require(re.fullmatch(r"[\w.+-]+\.so(?:\.[\w.+-]+)?", name), f"Unexpected ELF SONAME: {name}")
-        if name in shared or name == "libmpv.so.2" or NON_PORTABLE_PATTERNS.match(name):
+        if name in shared or name == "libmpv.so.2" or NON_PORTABLE_PATTERNS.match(name) or name.startswith("libplacebo.so."):
+            # The host FFmpeg may itself need an older placebo SONAME. Only
+            # bundle the exact named version linked directly by our engines.
             # Meson may pin a build-time Vulkan/GL loader via RUNPATH. Do
             # not stage it. The clean relocated ldd -r below requires the
             # target OS copy to satisfy every needed symbol instead.
