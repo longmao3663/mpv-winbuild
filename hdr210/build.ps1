@@ -12,15 +12,18 @@ param(
     [switch]$RestoreDeps,
     [switch]$RestoreOnly,
     [string]$DependencyArchive,
-    [string]$RepackageFrom
+    [string]$RepackageFrom,
+    [switch]$WithSdk,
+    [string]$FlyLabelPatch
 )
 $ErrorActionPreference = 'Stop'
 $arguments = @('-B', '-X', 'utf8', "$PSScriptRoot/build.py", '--backend', $Backend, '--config', $Config)
 foreach ($entry in $PSBoundParameters.GetEnumerator()) {
-    if ($entry.Key -in 'SourceRoot','BuildRoot','Cache','HdrClip','SdrClip','DependencyArchive','RepackageFrom') {
+    if ($entry.Key -in 'SourceRoot','BuildRoot','Cache','HdrClip','SdrClip','DependencyArchive','RepackageFrom','FlyLabelPatch') {
         $arguments += @("--$($entry.Key.ToLowerInvariant())", $entry.Value)
     }
 }
+if ($WithSdk) { $arguments += '--withsdk' }
 if ($FetchSources) { $arguments += '--fetch' }
 if ($RestoreDeps) { $arguments += '--restoredeps' }
 if ($RestoreOnly) { $arguments += '--restoreonly' }

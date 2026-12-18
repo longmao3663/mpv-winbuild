@@ -69,6 +69,7 @@ def compile_player(repos, run, cache, vulkan, execute):
              '-Dvulkan=' + ('enabled' if vulkan else 'disabled'), '-Dlua=lua52',
              '-Dhdr210=enabled', f'-Dhdr210-sdk={sdk}'], env=env)
     execute(['ninja', '-C', run / 'mpv-build', 'mpv.exe', 'mpv.com'], env=env)
+    return deps, env
 
 
 def reference(repos, run):
@@ -132,11 +133,24 @@ def main():
     parser.add_argument('--restoredeps', action='store_true')
     parser.add_argument('--restoreonly', action='store_true')
     parser.add_argument('--dependencyarchive', type=Path)
+    parser.add_argument('--withsdk', action='store_true',
+                        help='build private portable player and app SDK from engine-master.lock.json')
+    parser.add_argument('--flylabelpatch', type=Path,
+                        help='optional pinned FlyNarwhal D3D11 consumer patch for the app SDK only')
     for opt in ('sourceroot', 'buildroot', 'cache', 'hdrclip', 'sdrclip', 'repackagefrom'):
         parser.add_argument('--' + opt, type=Path)
     args = parser.parse_args()
     if sys.version_info < (3, 14):
         parser.error('Python 3.14 or newer is required for .tar.zst archives')
+    if args.flylabelpatch and (not args.withsdk or args.backend != 'd3d11'):
+        parser.error('--flylabelpatch requires --withsdk --backend d3d11')
+    if args.withsdk and (args.repackagefrom or args.restoreonly):
+        parser.error('--withsdk requires a fresh build, not --repackagefrom/--restoreonly')
+    fly_patch = args.flylabelpatch.resolve(strict=True) if args.flylabelpatch else None
+    if args.withsdk:
+        from dual_artifacts import MASTER
+        from windows_app_sdk import build_app_sdk
+        LOCK['repositories'].update(MASTER['repositories'])
     cache = (args.cache or ROOT / '.cache/hdr210').resolve()
     if args.restoredeps or args.restoreonly or args.dependencyarchive:
         restore(cache, args.dependencyarchive)
@@ -170,6 +184,7 @@ def main():
     regression_tests(analysis, run, execute)
     inputs = {name: LOCK['repositories'][name] for name in repos}
     binaries = run
+    app_sdk = None
     if args.repackagefrom:
         binaries = args.repackagefrom.resolve(strict=True)
         previous = json.loads((binaries / 'manifest.json').read_text(encoding='utf-8'))
@@ -181,7 +196,10 @@ def main():
             if digest(binaries / path) != sha:
                 raise RuntimeError(f'Changed build input: {path}')
     else:
-        compile_player(repos, run, cache, args.backend == 'vulkan', execute)
+        deps, env = compile_player(repos, run, cache, args.backend == 'vulkan', execute)
+        if args.withsdk:
+            app_sdk = build_app_sdk(repos['mpv-src'], run, run / 'sdk', deps, env,
+                                    args.backend, fly_patch, execute)
 
     print('Packaging', args.backend, args.config, flush=True)
     package(reference(repos, run), binaries / 'mpv-build', sdk_root(cache) / 'bin',
@@ -203,6 +221,10 @@ def main():
                     playback=[label for label, clip in clips.items() if clip],
                     build_inputs={name: digest(binaries / name) for name in
                                   ('mpv-build/mpv.exe', 'mpv-build/mpv.com', 'sdk/bin/libmadvr.dll')})
+    if app_sdk is not None:
+        from dual_artifacts import LOCKFILE
+        manifest['app_sdk'] = app_sdk
+        manifest['engine_master_lock'] = digest(LOCKFILE)
     if args.restoredeps or args.dependencyarchive:
         manifest['dependency_archive'] = RELEASE
     if args.repackagefrom:
