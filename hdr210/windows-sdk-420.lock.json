@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "ffmpeg": {
+    "version": "9.0.2",
+    "git_commit": "946fcce07b6dcd0331c8cc609192aeff5e1924f8"
+  },
+  "libavfilter_version": "12.1.102",
+  "base_packages_sha256": "8dc780ac41562ecbbc6a24b854f6d931f333bf9d18e41cf5a55f58ac366d6786",
+  "ffmpeg_repository": "https://github.com/FFmpeg/FFmpeg.git",
+  "msys2_recipe": "37f57f81f7e5c0b277c8dd30560650489d926db1",
+  "msys2_overlay_files": {
+    "pathtools.c": "ebf471173f5ee9c4416c10a78760cea8afaf1a4a6e653977321e8547ce7bf3c0",
+    "pathtools.h": "1585ef1b61cf53a2ca27049c11d49e0834683dfda798f03547761375df482a90"
+  },
+  "extra_packages": {
+    "make": {
+      "file": "make-4.4.1-3-x86_64.pkg.tar.zst",
+      "sha256": "af0bdba17f06fe037f0194069adaa31a8fe45f1a11381501896aea1fae37bd5d"
+    },
+    "amf": {
+      "file": "mingw-w64-ucrt-x86_64-amf-headers-1.5.2-1-any.pkg.tar.zst",
+      "sha256": "ed0c19dc35b04616203b0039e85412a223a12e473de55887eb4e8549c9bb8274"
+    },
+    "ffnvcodec": {
+      "file": "mingw-w64-ucrt-x86_64-ffnvcodec-headers-13.0.19.0-1-any.pkg.tar.zst",
+      "sha256": "e0bc995b1be487c6288b4d780d3c7e5325d476c8a6c4932ee0210f9177c3f493"
+    },
+    "xxhash": {
+      "file": "mingw-w64-ucrt-x86_64-xxhash-0.8.3-2-any.pkg.tar.zst",
+      "sha256": "6f83ace0e28614f31cbf0f2efaee7fb4dde9054186352914c5cac0a23e1f0c3a"
+    },
+    "diffutils": {
+      "file": "diffutils-3.12-1-x86_64.pkg.tar.zst",
+      "sha256": "7902c8ce3d4dd69a0f5e98dc9d5c83c17b23314ba486169db57ef6e2835ce3b6"
+    }
+  }
+}

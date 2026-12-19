@@ -53,12 +53,13 @@ def publish_manifest(root, **meta):
     file.write_text(json.dumps(meta, sort_keys=True, indent=2) + "\n", encoding="utf-8")
 
 
-def verified_manifest(root):
+def verified_manifest(root, lockfile=LOCKFILE):
+    master = json.loads(lockfile.read_text(encoding="utf-8"))
     meta = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
     require(meta["files"] == inventory(root, ("manifest.json",)), "SDK file inventory/hash mismatch")
-    require(meta["engine"] == MASTER["repositories"], "SDK source pin mismatch")
-    require(meta["engine_lock_sha256"] == sha(LOCKFILE), "SDK engine lock mismatch")
-    require(meta["client_api"] == MASTER["client_api"], "SDK client API lock mismatch")
+    require(meta["engine"] == master["repositories"], "SDK source pin mismatch")
+    require(meta["engine_lock_sha256"] == sha(lockfile), "SDK engine lock mismatch")
+    require(meta["client_api"] == master["client_api"], "SDK client API lock mismatch")
     return meta
 
 
@@ -85,19 +86,40 @@ def linux_map_paths():
             yield Path(items[5]).resolve()
 
 
-def probe_sdk(root):
-    meta = verified_manifest(root)
+def windows_sdk_placebo(root, meta, master):
+    placebo = meta["libplacebo"]
+    dependencies = master["windows"].get("runtime_dependencies")
+    if dependencies:
+        want = dependencies["libplacebo"]["dll"]
+        require(placebo == [want] and meta.get("runtime_dependencies") == dependencies,
+                "Windows runtime pin mismatch")
+        require(meta.get("backend") == "d3d11" and meta.get("consumer") == "flynarwhal"
+                and meta.get("patch_sha256") == master["windows"]["fly_label_patch_sha256"],
+                "Windows consumer or app patch pin mismatch")
+        require({p.name.lower() for p in (root / "bin").glob("libplacebo-*.dll")} == {want},
+                "Unexpected libplacebo ABI in Windows SDK")
+        placebo = want
+    require(isinstance(placebo, str) and re.fullmatch(r"libplacebo-[0-9]+\.dll", placebo),
+            "Invalid Windows libplacebo DLL name")
+    return placebo
+
+
+def probe_sdk(root, lockfile=LOCKFILE):
+    meta = verified_manifest(root, lockfile)
+    master = json.loads(lockfile.read_text(encoding="utf-8"))
     require(platform.machine().lower() in {"x86_64", "amd64"}, "Expected native x86-64 host")
     windows = platform.system() == "Windows"
     require(meta["platform"] == ("windows-x64" if windows else "linux-x86_64"), "SDK platform mismatch")
     if windows:
         folder = root / "bin"
-        names = ("libmpv-2.dll", "libmadvr.dll", meta["libplacebo"])
+        placebo = windows_sdk_placebo(root, meta, master)
+        dependency_pins = master["windows"].get("runtime_dependencies")
+        names = ("libmpv-2.dll", "libmadvr.dll", placebo)
         require(os.name == "nt", "PE SDK requires Windows")
     else:
         require(platform.system() == "Linux", "ELF SDK requires Linux")
         folder = root / "lib"
-        names = ("libmpv.so.2", "libmadvr.so", MASTER["linux"]["libplacebo_soname"])
+        names = ("libmpv.so.2", "libmadvr.so", master["linux"]["libplacebo_soname"])
     require(all((folder / name).is_file() for name in names), "Missing required engine library")
     require(not (root / "bin" / ("mpv.exe" if windows else "mpv")).exists(), "CLI inside app SDK")
     for name in ("client.h", "render.h", "render_d3d11.h", "render_gl.h", "stream_cb.h"):
@@ -111,6 +133,18 @@ def probe_sdk(root):
         expected = [(folder / name).resolve() for name in names]
         if windows:
             require([win_module_path(name) for name in names] == expected, "wrong PE DLL origins")
+            if dependency_pins:
+                for dll, symbol, expected_version in (
+                    (placebo, "pl_version", "v" + dependency_pins["libplacebo"]["version"]),
+                    ("avutil-61.dll", "av_version_info", "n" + dependency_pins["ffmpeg"]["version"]),
+                ):
+                    require(win_module_path(dll) == (folder / dll).resolve(), f"wrong PE origin: {dll}")
+                    version = getattr(ct.CDLL(str(folder / dll)), symbol)
+                    version.restype = ct.c_char_p
+                    version.argtypes = []
+                    require(version() == expected_version.encode(), f"wrong runtime version: {dll}")
+                require(win_module_path("avfilter-12.dll") == (folder / "avfilter-12.dll").resolve(),
+                        "wrong PE origin: avfilter-12.dll")
         else:
             paths = set(linux_map_paths())
             require(all(v in paths for v in expected), "wrong ELF .so origins")
@@ -153,7 +187,7 @@ def probe_sdk(root):
             version = prop("mpv-version")
             # Engine states Git SHA with 7+ hex chars. A verified Windows consumer patch
             # is the only allowed divergence, and has its own hash in the manifest.
-            require(re.search(r"g" + MASTER["repositories"]["mpv-src"][:7], version)
+            require(re.search(r"g" + master["repositories"]["mpv-src"][:7], version)
                     and ("dirty" not in version or meta["consumer"] == "flynarwhal"),
                     f"Unexpected mpv-version: {version}")
             flags = set(shlex.split(prop("mpv-configuration"), posix=True))
@@ -181,12 +215,14 @@ def clean_probe_env():
     return env
 
 
-def probe_command(root):
-    return [sys.executable, "-B", Path(__file__), "verify-sdk", root]
+def probe_command(root, lockfile=LOCKFILE):
+    return [sys.executable, "-B", Path(__file__), "verify-sdk", root, "--engine-lock", lockfile]
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("verify-sdk",))
     parser.add_argument("path", type=Path)
-    probe_sdk(parser.parse_args().path.resolve())
+    parser.add_argument("--engine-lock", type=Path, default=LOCKFILE)
+    args = parser.parse_args()
+    probe_sdk(args.path.resolve(), args.engine_lock.resolve())

@@ -1,11 +1,12 @@
 """Build and stage the native x64 app SDK beside the Windows portable player."""
+import json
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 
-from dual_artifacts import (MASTER, LOCKFILE, clean_probe_env, output, probe_command,
+from dual_artifacts import (LOCKFILE, clean_probe_env, output, probe_command,
                             publish_manifest, require, sha)
 from package_mpv_hdr210 import import_libraries
 from prepare import git
@@ -95,37 +96,48 @@ def msvc_import(dll, directory, execute):
     extra.unlink(missing_ok=True)
 
 
-def patched_app_source(mpv, run, patch, execute):
+def patched_app_source(mpv, run, patch, execute, master, civetweb=None):
     modified = run / "app-mpv-src"
     execute(["git", "clone", "--local", "--no-hardlinks", "--no-checkout", mpv, modified])
-    execute(["git", "-C", modified, "checkout", "--detach", MASTER["repositories"]["mpv-src"]])
-    touched = {"video/out/vo_gpu_next.c", "video/out/vo_gpu_next_hdr210.inc"}
-    require(git(modified, "rev-parse", "HEAD") == MASTER["repositories"]["mpv-src"],
+    execute(["git", "-C", modified, "checkout", "--detach", master["repositories"]["mpv-src"]])
+    render_files = (("video/out/gpu_next/video.c", "video/out/gpu_next/hdr210.inc")
+                    if master["client_api"] == "2.7" else
+                    ("video/out/vo_gpu_next.c", "video/out/vo_gpu_next_hdr210.inc"))
+    require(git(modified, "rev-parse", "HEAD") == master["repositories"]["mpv-src"],
             "Unexpected staged Windows source SHA")
     execute(["git", "-C", modified, "apply", "--check", patch])
     execute(["git", "-C", modified, "apply", patch])
-    require(set(git(modified, "diff", "--name-only").splitlines()) == touched,
+    require(set(git(modified, "diff", "--name-only").splitlines()) == set(render_files),
             "Fly patch changed unexpected paths")
-    require("hdr210-show-labels" in (modified / "video/out/vo_gpu_next.c").read_text(encoding="utf-8"),
+    require("hdr210-show-labels" in (modified / render_files[0]).read_text(encoding="utf-8"),
             "Fly patch was not applied")
-    shutil.copytree(mpv / "subprojects/cinema-civetweb", modified / "subprojects/cinema-civetweb",
-                    ignore=shutil.ignore_patterns(".git"))
+    if civetweb:
+        civetweb(modified)
+    else:
+        shutil.copytree(mpv / "subprojects/cinema-civetweb", modified / "subprojects/cinema-civetweb",
+                        ignore=shutil.ignore_patterns(".git"))
     return modified
 
 
-def build_app_sdk(mpv, run, gpu_sdk, deps, env, backend, fly_patch, execute):
+def build_app_sdk(mpv, run, gpu_sdk, deps, env, backend, fly_patch, execute, *,
+                  lockfile=LOCKFILE, runtime_sources=None, civetweb=None, dependency_lock=None,
+                  jobs=None, runtime_build=None):
+    master = json.loads(lockfile.read_text(encoding="utf-8"))
+    dependency_pins = master["windows"].get("runtime_dependencies")
+    require(not dependency_pins or runtime_sources, "Pinned runtime requires source roots")
     patch_sha = sha(fly_patch) if fly_patch else None
     if fly_patch:
         require(backend == "d3d11", "FlyNarwhal x64 consumer requires D3D11")
-        require(patch_sha == MASTER["windows"]["fly_label_patch_sha256"], "Fly consumer patch SHA mismatch")
-    source = patched_app_source(mpv, run, fly_patch, execute) if fly_patch else mpv
+        require(patch_sha == master["windows"]["fly_label_patch_sha256"], "Fly consumer patch SHA mismatch")
+    source = patched_app_source(mpv, run, fly_patch, execute, master, civetweb) if fly_patch else mpv
     build = run / "app-mpv-build"
     flags = ["-Dlibmpv=true", "-Dcplayer=false", "-Ddefault_library=shared", "-Dlua=lua52",
              "-Dd3d11=enabled", "-Dd3d-hwaccel=enabled", "-Dhdr210=enabled", f"-Dhdr210-sdk={gpu_sdk}",
              "-Dvulkan=" + ("enabled" if backend == "vulkan" else "disabled")]
     execute(["meson", "setup", build, source, "--native-file", run / "native.ini",
              "--wrap-mode=nodownload", "--buildtype=release", *flags], env=env)
-    execute(["ninja", "-C", build, "libmpv-2.dll"], env=env)
+    execute(["ninja", "-C", build, *([] if jobs is None else ["-j", str(jobs)]),
+             "libmpv-2.dll"], env=env)
 
     root = run / "app-sdk"
     bin_dir, lib_dir, include_dir, notices = (root / direction for direction in ("bin", "lib", "include", "licenses"))
@@ -146,21 +158,43 @@ def build_app_sdk(mpv, run, gpu_sdk, deps, env, backend, fly_patch, execute):
     # Use the same MSYS2 package-root notices as the supplied dependency set.
     package_notices = deps / "share/licenses"
     if package_notices.is_dir():
-        shutil.copytree(package_notices, notices / "ucrt64")
+        if dependency_pins:
+            for notice in sorted(package_notices.rglob("*")):
+                if notice.is_file():
+                    name = "ucrt64-" + "-".join(notice.relative_to(package_notices).parts)
+                    require(not (notices / name).exists(), f"Duplicate SDK notice filename: {name}")
+                    shutil.copy2(notice, notices / name)
+        else:
+            shutil.copytree(package_notices, notices / "ucrt64")
 
-    placebos = windows_closure(bin_dir, deps / "bin")
+    placebo = windows_closure(bin_dir, deps / "bin")
+    runtime_meta = {}
+    if dependency_pins:
+        want = dependency_pins["libplacebo"]["dll"]
+        require(placebo == want, f"Wrong pinned Windows libplacebo ABI: {placebo}")
+        for dll in ("libmpv-2.dll", "libmadvr.dll", "avfilter-12.dll"):
+            imports = {n.lower() for n in import_libraries(bin_dir / dll)}
+            require({n for n in imports if n.startswith("libplacebo-")} == {want},
+                    f"{dll} does not link exclusively to {want}")
+        for key, name, notice in (("libplacebo", "LICENSE", "libplacebo-LGPL"),
+                                  ("ffmpeg", "COPYING.GPLv3", "FFmpeg-GPLv3")):
+            source_repo = runtime_sources[key]
+            require(git(source_repo, "rev-parse", "HEAD") == dependency_pins[key]["git_commit"],
+                    f"Wrong source revision for dependency: {key}")
+            shutil.copy2(source_repo / name, notices / notice)
+        runtime_meta = {"runtime_dependencies": dependency_pins, "runtime_build": runtime_build}
     for dll in ("libmpv-2.dll", "libmadvr.dll"):
         msvc_import(bin_dir / dll, lib_dir, execute)
 
     publish_manifest(root, schema=1, platform="windows-x64", backend=backend,
                      consumer="flynarwhal" if fly_patch else "generic", patch_sha256=patch_sha,
-                     engine=MASTER["repositories"], engine_lock_sha256=sha(LOCKFILE),
-                     client_api=MASTER["client_api"], libplacebo=placebos,
+                     engine=master["repositories"], engine_lock_sha256=sha(lockfile),
+                     client_api=master["client_api"], libplacebo=[placebo] if dependency_pins else placebo,
                      tools={n: output(n, "--version").splitlines()[0]
                             for n in ("gcc", "cmake", "ninja", "meson", "objdump")},
-                     dependency_lock_sha256=sha(Path(__file__).with_name("packages.json")),
-                     meson=flags[:7] + [flags[-1]], private=True)
-    execute(probe_command(root), env=clean_probe_env(), timeout=45, cwd=root)
+                     dependency_lock_sha256=sha(dependency_lock or Path(__file__).with_name("packages.json")),
+                     meson=flags[:7] + [flags[-1]], private=True, **runtime_meta)
+    execute(probe_command(root, lockfile), env=clean_probe_env(), timeout=45, cwd=root)
     archive = run / ("mpv-dev-x86_64.7z" if fly_patch else f"mpv-sdk-win-x64-{backend}.7z")
     seven = tool("7z.exe")
     execute([seven, "a", "-t7z", "-mx=5", archive, "bin", "lib", "include", "licenses", "manifest.json"], cwd=root)

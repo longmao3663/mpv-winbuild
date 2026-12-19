@@ -1,0 +1,47 @@
+diff --git a/libavfilter/Makefile b/libavfilter/Makefile
+index ce40cf3..785c2ab 100644
+--- a/libavfilter/Makefile
++++ b/libavfilter/Makefile
+@@ -21,6 +21,7 @@ OBJS = allfilters.o                                                     \
+        framequeue.o                                                     \
+        graphdump.o                                                      \
+        graphparser.o                                                    \
++       pathtools.o                                                      \
+        version.o                                                        \
+        video.o                                                          \
+ 
+diff --git a/libavfilter/vf_frei0r.c b/libavfilter/vf_frei0r.c
+index 722d6dc..36cd87e 100644
+--- a/libavfilter/vf_frei0r.c
++++ b/libavfilter/vf_frei0r.c
+@@ -42,6 +42,7 @@
+ #include "filters.h"
+ #include "formats.h"
+ #include "video.h"
++#include "pathtools.h"
+ 
+ #ifdef __APPLE__
+ /* frei0r plugins use .so on macOS */
+@@ -199,12 +200,22 @@ static av_cold int frei0r_init(AVFilterContext *ctx,
+     char *path;
+     int ret = 0;
+     int i;
++#ifdef _WIN32
++    static char pathlist_entry[PATH_MAX];
++    static const char* const frei0r_pathlist[] = {
++        &pathlist_entry[0]
++    };
++    char *plugin_path = single_path_relocation_lib("/prefix/bin/", "/prefix/lib/frei0r-1/");
++    av_strlcpy(pathlist_entry, plugin_path, sizeof (pathlist_entry) / sizeof (pathlist_entry[0]));
++    free(plugin_path);
++#else
+     static const char* const frei0r_pathlist[] = {
+         "/usr/local/lib/frei0r-1/",
+         "/usr/lib/frei0r-1/",
+         "/usr/local/lib64/frei0r-1/",
+         "/usr/lib64/frei0r-1/"
+     };
++#endif
+ 
+     if (!dl_name) {
+         av_log(ctx, AV_LOG_ERROR, "No filter name provided.\n");
