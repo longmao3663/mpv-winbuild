@@ -101,3 +101,5 @@ Linux Flutter 当前 Render API / OpenGL 纹理不是独立 mpv 的 Vulkan 呈�
   Linux ARM64、Android 和实时 4K30 不在本轮的验收项。
 - 保持旧发布包与现装版本不动；老包继续使用它自己的完整库集合。未明确商用许可和
   运行库版权材料前，包只作本地验证，不上传公开仓库、Actions 或 Release。
+
+For the optional Windows 7.420.0 source checkout, see [Windows libplacebo 7.420.0](WINDOWS-LIBPLACEBO-420.md).
