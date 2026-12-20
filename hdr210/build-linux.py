@@ -14,7 +14,8 @@ from tempfile import TemporaryDirectory
 
 from dual_artifacts import (LOCKFILE, MASTER, clean_probe_env, output,
                             probe_command, publish_manifest, require, sha)
-from linux_standalone import CONFIG, LAUNCHER, retrofit, source_assets, verify_archive
+from linux_standalone import PROFILE, pack_archive, source_assets, stage, verify_archive
+from standalone_profile import profile_signature
 
 HERE = Path(__file__).resolve().parent
 PLACEBO = MASTER["linux"]["libplacebo_soname"]
@@ -272,19 +273,17 @@ def main():
             shutil.copy2(mpv / "subprojects/cinema-civetweb/LICENSE.md", notices / "CivetWeb")
             config = root / "portable_config"
             shutil.copytree(root / "etc/mpv", config)
-            (config / "mpv.conf").write_bytes(CONFIG)
-            launcher = root / "run-mpv.sh"
-            launcher.write_bytes(LAUNCHER)
-            launcher.chmod(0o755)
-            retrofit(root, source_assets(mpv), dep_notices=dep_notices, legacy=False)
+            stage(root, source_assets(mpv), dep_notices=dep_notices)
         else:
             for header in (sdk / "include").glob("hdr210*.h"):
                 shutil.copy2(header, root / "include")
             reloc_pc(root)
             app_lock(root)
 
-        metadata = ({"linux_portable_contract": 2, "packager_revision":
-                     output("git", "-C", HERE, "rev-parse", "HEAD")} if cli else {})
+        metadata = ({"linux_portable_contract": 3,
+                     "standalone_profile": profile_signature(PROFILE),
+                     "packager_revision": output("git", "-C", HERE, "rev-parse", "HEAD")}
+                    if cli else {})
         publish_manifest(root, schema=1, platform="linux-x86_64", backend="vulkan",
                          consumer="generic", product=name, engine=MASTER["repositories"],
                          engine_lock_sha256=sha(LOCKFILE), client_api=MASTER["client_api"],
@@ -303,7 +302,7 @@ def main():
             # Use a sibling staging directory so a failed verification leaves no release archive.
             with TemporaryDirectory(prefix=".linux-cli-", dir=out) as temp:
                 staged = Path(temp) / archive.name
-                make_tar(root, staged)
+                pack_archive(root, staged)
                 verify_archive(staged, mpv, args.clip, dep_notices)
                 archive.hardlink_to(staged)
                 staged.with_suffix(staged.suffix + ".sha256").rename(

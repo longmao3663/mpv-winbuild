@@ -10,9 +10,11 @@ import tarfile
 import tempfile
 import time
 
-from dual_artifacts import MASTER, clean_probe_env, output, publish_manifest, require, sha, verified_manifest
+from dual_artifacts import MASTER, clean_probe_env, output, require, sha, verified_manifest
+from standalone_profile import profile_signature, render_config
 
 PLACEBO = MASTER["linux"]["libplacebo_soname"]
+PROFILE = "linux-vulkan"
 ASSETS = {
     "scripts/hdr210.lua": "hdr210.lua",
     "hdr210/menu.json": "menu.json",
@@ -21,10 +23,6 @@ ASSETS = {
 }
 BINDINGS = ("Ctrl+Alt+h script-message-to hdr210 menu main\n"
             "Ctrl+Alt+d script-message-to hdr210 demo\n").encode()
-CONFIG = b"vo=gpu-next\ngpu-api=vulkan\nhwdec=auto-safe\n"
-LEGACY_LAUNCHER = (b'#!/bin/sh\nset -eu\n'
-                   b'here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)\n'
-                   b'exec "$here/bin/mpv" --config-dir="$here/portable_config" "$@"\n')
 LAUNCHER = (b'#!/bin/sh\nset -eu\n'
             b'here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)\n'
             b'config="$here/portable_config"\n'
@@ -38,6 +36,7 @@ README = """mpv + HDR210 — Ubuntu 24.04 x86-64 portable CLI
 Ctrl+Alt+H 打开 madVR HDR210 中文/英文菜单；Ctrl+Alt+D 切换分屏。
 使用系统已安装的 CJK 字体、Vulkan 驱动、FFmpeg 6.1 及桌面音视频运行库。
 只有 Vulkan 显示链路支持时才启用对应 HDR210 能力；PQ 输出取决于显示器与合成器。
+播放器会查找本地外挂字幕/音轨，同类邻近文件可进入播放列表，退出可续播。
 本包没有用户配置、历史或校准数据；个人设置保留在本机解包目录内，不要随包转发。
 不含 Windows ModernZ、D3D11 或应用 libmpv SDK。请勿混用不同包内的库。
 """.encode()
@@ -64,14 +63,13 @@ def source_assets(mpv):
         for dst, name in ASSETS.items()}
 
 
-def audit(root, assets, version=2, dep_notices=(), legacy=True):
+def audit(root, assets, dep_notices=()):
     """Strict, Linux-specific release inventory. Reject state even if rehashed."""
     left = {f"etc/mpv/{p}" for p in ASSETS}
     right = {f"portable_config/{p}" for p in ASSETS}
-    base = {"bin/mpv", "run-mpv.sh", "portable_config/mpv.conf", *left, *right,
+    base = {"bin/mpv", "run-mpv.sh", "portable_config/mpv.conf",
+            "README-LINUX.txt", "portable_config/input.conf", *left, *right,
             *LICENSES, *("lib/" + n for n in CORE)}
-    if version == 2:
-        base |= {"README-LINUX.txt", "portable_config/input.conf"}
     optional = {"manifest.json", *SHARE, *("lib/" + n for n in OPTIONAL),
                 *(f"licenses/dependencies/{n}" for n in dep_notices)}
     collision = set()
@@ -93,26 +91,30 @@ def audit(root, assets, version=2, dep_notices=(), legacy=True):
         for owner in ("etc/mpv", "portable_config"):
             require((root / owner / relative).read_bytes() == pinned_bytes,
                     f"Linux HDR210 asset differs from locked mpv source: {owner}/{relative}")
-    expected_launcher = LEGACY_LAUNCHER if version == 1 and legacy else LAUNCHER
-    require((root / "run-mpv.sh").read_bytes() == expected_launcher and
-            (root / "portable_config/mpv.conf").read_bytes() == CONFIG,
-            "Wrong Linux launcher or runtime defaults")
+    require((root / "run-mpv.sh").read_bytes() == LAUNCHER,
+            "Unexpected Linux launcher")
+    require((root / "portable_config/mpv.conf").read_bytes() ==
+            render_config(PROFILE).encode("utf-8"), "Linux configuration is not the canonical profile")
     require(os.access(root / "run-mpv.sh", os.X_OK) and os.access(root / "bin/mpv", os.X_OK),
             "Linux portable launcher or mpv is not executable")
-    if version == 2:
-        require((root / "portable_config/input.conf").read_bytes() == BINDINGS
-                and (root / "README-LINUX.txt").read_bytes() == README,
-                "Wrong Linux shortcuts or portable guide")
+    require((root / "portable_config/input.conf").read_bytes() == BINDINGS
+            and (root / "README-LINUX.txt").read_bytes() == README,
+            "Wrong Linux shortcuts or portable guide")
     schema = json.loads(assets["hdr210/menu.json"])
     require(schema.get("fields") and schema.get("builtin_profiles"), "HDR210 menu schema incomplete")
 
 
-def retrofit(root, assets, dep_notices=(), legacy=True):
-    """Promote only a verified pre-v2 stage; leave engine bytes unchanged."""
-    audit(root, assets, version=1, dep_notices=dep_notices, legacy=legacy)
-    (root / "run-mpv.sh").write_bytes(LAUNCHER)
-    (root / "portable_config/input.conf").write_bytes(BINDINGS)
-    (root / "README-LINUX.txt").write_bytes(README)
+def stage(root, assets, dep_notices=()):
+    """Materialize one canonical playback config in a fresh CLI stage."""
+    for relative, contents in {
+        "run-mpv.sh": LAUNCHER,
+        "portable_config/mpv.conf": render_config(PROFILE).encode("utf-8"),
+        "portable_config/input.conf": BINDINGS,
+        "README-LINUX.txt": README,
+    }.items():
+        with (root / relative).open("xb") as destination:
+            destination.write(contents)
+    (root / "run-mpv.sh").chmod(0o755)
     audit(root, assets, dep_notices=dep_notices)
 
 
@@ -144,7 +146,7 @@ def unpack(archive, parent):
     return parent / "standalone"
 
 
-def check_meta(root, version):
+def check_meta(root):
     meta = verified_manifest(root)
     require((meta["platform"], meta["backend"], meta["product"], meta["consumer"], meta["private"],
              meta["libplacebo"]) == ("linux-x86_64", "vulkan", "standalone", "generic", True, PLACEBO)
@@ -152,8 +154,9 @@ def check_meta(root, version):
             "Expected the locked private Linux CLI profile")
     require(meta["files"]["lib/" + PLACEBO] == meta["libplacebo_sha256"],
             "Wrong libplacebo bytes in Linux archive")
-    if version == 2:
-        require(meta.get("linux_portable_contract") == 2, "Wrong Linux portable package contract")
+    require(meta.get("linux_portable_contract") == 3 and
+            meta.get("standalone_profile") == profile_signature(PROFILE),
+            "Wrong Linux portable or canonical configuration contract")
     return meta
 
 
@@ -279,7 +282,7 @@ def verify_archive(archive, mpv, clip=None, dep_notices=()):
     with tempfile.TemporaryDirectory(prefix=".linux-standalone-verify-中文 ", dir=archive.parent) as tmp:
         parent = Path(tmp).resolve()
         root = unpack(archive, parent)
-        check_meta(root, version=2)
+        check_meta(root)
         audit(root, source_assets(mpv), dep_notices=dep_notices)
         smoke(root, parent, clip)
 
@@ -295,49 +298,14 @@ def pack_archive(root, archive):
         f"{sha(archive)}  {archive.name}\n", encoding="ascii")
 
 
-def repack(old, new, mpv, clip=None):
-    """Refresh package-only assets from a trusted archived, identical ELF profile."""
-    source_digest = archive_sha(old)
-    with tempfile.TemporaryDirectory(prefix=".linux-standalone-repack-", dir=new.parent) as tmp:
-        parent = Path(tmp).resolve()
-        root = unpack(old, parent)
-        meta = check_meta(root, version=1)
-        assets = source_assets(mpv)
-        retrofit(root, assets)
-        (root/"manifest.json").unlink()
-        meta.pop("files")
-        meta["linux_portable_contract"] = 2
-        meta["repacked_from_sha256"] = source_digest
-        meta["packager_revision"] = output("git", "-C", Path(__file__).parent, "rev-parse", "HEAD")
-        meta["meson"] = [flag for flag in meta["meson"] if not flag.startswith("-Dhdr210-sdk=")]
-        publish_manifest(root, **meta)
-        staged = parent / new.name
-        pack_archive(root, staged)
-        # Validate from the generated tar, not from the stage we just wrote.
-        verify_archive(staged, mpv, clip)
-        new.hardlink_to(staged)
-        try:
-            with new.with_name(new.name + ".sha256").open("x", encoding="ascii") as sidecar:
-                sidecar.write(f"{sha(new)}  {new.name}\n")
-        except OSError:
-            new.unlink()
-            raise
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
     parser.add_argument("--mpv-source", type=Path, required=True)
     parser.add_argument("--clip", type=Path)
-    parser.add_argument("--repack-from", type=Path,
-                        help="verified original same-lock CLI archive, not a build directory")
     args = parser.parse_args()
     try:
-        if args.repack_from:
-            repack(args.repack_from.resolve(strict=True), args.archive.absolute(),
-                   args.mpv_source.resolve(strict=True), args.clip)
-        else:
-            verify_archive(args.archive.resolve(strict=True), args.mpv_source.resolve(strict=True), args.clip)
+        verify_archive(args.archive.resolve(strict=True), args.mpv_source.resolve(strict=True), args.clip)
     except (RuntimeError, OSError, ValueError, subprocess.CalledProcessError, tarfile.TarError) as error:
         parser.exit(1, f"Linux standalone validation failed: {error}\n")
 
