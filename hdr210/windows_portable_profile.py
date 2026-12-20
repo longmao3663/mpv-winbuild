@@ -8,6 +8,7 @@ from pathlib import Path, PurePosixPath
 import zipfile
 
 from package_mpv_hdr210 import MENU, menu_bindings
+from standalone_profile import profile_signature, render_config
 
 HERE = Path(__file__).resolve().parent
 PROFILE_LOCKFILE = HERE / 'windows-portable-zh.profile.json'
@@ -25,17 +26,6 @@ MESSAGE_TARGET = re.compile(r'(?i)\bscript-message-to\s+([^;\s]+)')
 MESSAGE_GLOBAL = re.compile(r'(?i)\bscript-message\s+[^;\s]+')
 SCRIPT_BINDING = re.compile(r'(?i)\bscript-binding\s+([^/;\s]+)/')
 SCRIPT_OPTS_FILE = re.compile(r'^script-opts/hdr210(?:-[a-z0-9-]+)?\.json$')
-CONTROL_CONFIG = """# Windows R2 standalone, Chinese portable presentation profile.
-vo=gpu-next
-gpu-api=d3d11
-hwdec=d3d11va
-load-scripts=yes
-load-context-menu=yes
-osc=no
-border=no
-force-window=immediate
-idle=yes
-"""
 # A passive geometry request on the custom menu's existing IPC bus. The normal
 # menu bindings, rendering and actions are untouched; no option writes or UI
 # action is done by this diagnostic. The acceptance runner uses the real
@@ -166,9 +156,9 @@ def profile_bytes(reference, pin):
     return result
 
 
-def compose_profile(assets):
+def compose_profile(assets, platform='windows-d3d11'):
     output = dict(assets)
-    output['mpv.conf'] = CONTROL_CONFIG.encode('utf-8')
+    output['mpv.conf'] = render_config(platform).encode('utf-8')
     output['input.conf'] = filter_legacy_bindings(output['input.conf'].decode('utf-8-sig')).encode('utf-8')
     # ModernZ's old status action targeted the omitted danmaku extension.
     cfg = output['script-opts/modernz.conf'].decode('utf-8-sig')
@@ -178,6 +168,16 @@ def compose_profile(assets):
     output['script-opts/modernz.conf'] = cfg.encode('utf-8')
     output['scripts/menu/menu.lua'] += MENU_DIAGNOSTIC.encode('utf-8')
     return output
+
+
+def install_profile_assets(reference, out, platform, profile):
+    config = out/'portable_config'
+    for name, content in compose_profile(profile_bytes(reference/'portable_config', profile),
+                                         platform).items():
+        p = config.joinpath(*PurePosixPath(name).parts)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with p.open('xb') as f:
+            f.write(content)
 
 
 def extract_pinned_r2(archive, root, lock):
@@ -214,7 +214,7 @@ def inventory(root):
             for p in sorted(root.rglob('*')) if p.is_file()}
 
 
-def check_contract(root, pin):
+def check_contract(root, pin, platform='windows-d3d11'):
     config = root / 'portable_config'
     expected = (NEEDED_ASSETS | set(pin['files']) | {'mpv.conf'} |
                 {'script-opts/hdr210.json', 'script-opts/hdr210-projector-sdr.json',
@@ -222,10 +222,8 @@ def check_contract(root, pin):
                  'script-opts/hdr210-tv-hdr-bt2020.json'})
     actual = set(inventory(config))
     require(actual == expected, f'Invalid profile inventory; missing={sorted(expected-actual)}, extra={sorted(actual-expected)}')
-    text = (config/'mpv.conf').read_text(encoding='utf-8')
-    require(all(boolean_option(text, key, val) for key,val in (
-        ('load-scripts','yes'), ('load-context-menu','yes'), ('osc','no'),
-        ('gpu-api','d3d11'), ('hwdec','d3d11va'))), 'Wrong Windows startup/menu settings')
+    require((config/'mpv.conf').read_bytes() == render_config(platform).encode('utf-8'),
+            'Final Windows mpv.conf does not match the canonical profile')
     modernz = (config/'script-opts/modernz.conf').read_text(encoding='utf-8')
     locale = json.loads((config/'script-opts/modernz-locale.json').read_text(encoding='utf-8'))
     require(boolean_option(modernz, 'language', 'zh') and locale.get('zh'), 'Missing ModernZ Chinese profile')
@@ -261,7 +259,8 @@ def verify_archive(archive, dest, lock, profile):
         meta = json.loads(z.read(members['PACKAGE-MANIFEST.json']))
         require(meta['profile_source'] == profile['source'] and
                 meta['engine_archive_sha256'] == lock['engine_archive']['sha256'] and
-                meta['engine'] == lock['engine'] and meta['deps'] == lock['dependencies'],
+                meta['engine'] == lock['engine'] and meta['deps'] == lock['dependencies'] and
+                meta['standalone_profile'] == profile_signature('windows-d3d11'),
                 'Wrong candidate provenance')
         require(set(meta['files']) == members.keys() - {'PACKAGE-MANIFEST.json'}, 'Candidate inventory mismatch')
         for n,item in members.items():
@@ -280,22 +279,18 @@ def build_candidate(input_archive, run, clips, *, smoke, lockfile):
     """Publish only to this new local output directory after ZIP acceptance."""
     lock = validate_artifact_lock(json.loads(lockfile.read_text(encoding='utf-8')))
     profile = read_profile_lock()
-    assets = compose_profile(profile_bytes(HERE/'reference/portable_config', profile))
     run.mkdir(parents=True)
     stage = run/'portable-staging'
     qa = run/'_final_zip_qa'
     stage.mkdir()
     extract_pinned_r2(input_archive.resolve(strict=True), stage, lock)
-    for name,content in assets.items():
-        p=stage/'portable_config'/name
-        p.parent.mkdir(parents=True, exist_ok=True)
-        with p.open('xb') as f:
-            f.write(content)
+    install_profile_assets(HERE/'reference', stage, 'windows-d3d11', profile)
     check_contract(stage, profile)
     meta = {'schema':1, 'product':'Windows R2 mpv HDR210 zh standalone',
             'engine_archive_sha256':lock['engine_archive']['sha256'], 'engine':lock['engine'],
             'application_source':lock['application_source'], 'engine_patches':lock['clock_and_label_patches'],
             'deps':lock['dependencies'], 'profile_source':profile['source'],
+            'standalone_profile':profile_signature('windows-d3d11'),
             'artifact_policy_sha256':digest_file(lockfile), 'profile_policy_sha256':digest_file(PROFILE_LOCKFILE), 'files':inventory(stage)}
     (stage/'PACKAGE-MANIFEST.json').write_text(json.dumps(meta, ensure_ascii=False,sort_keys=True,indent=2)+'\n',
                                                 encoding='utf-8')

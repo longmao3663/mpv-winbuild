@@ -1,7 +1,7 @@
 {
   "files": {
     "fonts/modernz-icons.ttf": "5033b84d569502538968c6f23b0859bda790eed85c10e419b0759537ec60a016",
-    "input.conf": "31051d2a65c561bb4b89c9aa1ec21f1866863d5307d8e36b056dbef1687eb917",
+    "input.conf": "f45fa868995b44db746f8d82577965e12b02c201b95aa0c287c0f4e6213ebb1f",
     "script-opts/dyn_menu.conf": "9347af4b3ee844ad7204a77db1eb214e8d3669c17e1d353dfe767d71e1608166",
     "script-opts/menu_style.conf": "71c2f60c8dde4bb37efa57433c5374ecf69c4fad44838c49fcec3559b4e8004f",
     "script-opts/modernz-locale.json": "73d2f642a75c1c6a9e19f608161017885798dda8914e85bb97481d53716e3dc5",
@@ -67,6 +67,6 @@
     "shaders/ravu_zoom_r2.glsl": "d94310833cc23a9498f5abe444f9b5eaea038601c4411434594435d5298fe55a"
   },
   "schema": 1,
-  "source": "mpv-winbuild@8a4bd44f4fb375232f3a2cf91a9db3c351c108ac:hdr210/reference/portable_config",
+  "source": "Sanitized Windows standalone UI derived from mpv-winbuild@8a4bd44f4fb375232f3a2cf91a9db3c351c108ac:hdr210/reference/portable_config",
   "text_normalization": "LF"
 }

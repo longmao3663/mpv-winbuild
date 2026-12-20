@@ -133,7 +133,15 @@ def runtime_report(root, clips, run):
                     f'{tag}: not the packaged D3D11VA path')
             require(get('options/osc') is False and get('options/load-context-menu') is True,
                     f'{tag}: final ZIP did not load the Chinese standalone startup config')
-            report[tag]={'initial_pts':initial, 'initial_mode':mode, 'seek_pts':seek_and_confirm(send,get)}
+            effective = {key:get('options/'+key) for key in (
+                'd3d11va-zero-copy', 'target-colorspace-hint', 'tone-mapping',
+                'audio-file-auto', 'sub-auto', 'blend-subtitles', 'volume', 'volume-max')}
+            expected = {'d3d11va-zero-copy':True, 'target-colorspace-hint':True,
+                        'tone-mapping':'spline', 'audio-file-auto':'fuzzy', 'sub-auto':'fuzzy',
+                        'blend-subtitles':True, 'volume':70, 'volume-max':120}
+            require(effective == expected, f'{tag}: wrong packaged Windows playback defaults: {effective}')
+            report[tag]={'initial_pts':initial, 'initial_mode':mode, 'seek_pts':seek_and_confirm(send,get),
+                         'effective_defaults':effective}
             if tag!='hdr':
                 continue
             items = wait_for(lambda:get('user-data/menu/items'), bool, 'Final ZIP generated no custom menu tree')

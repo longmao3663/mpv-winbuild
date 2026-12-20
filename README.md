@@ -57,7 +57,7 @@ Test-Path "$env:SystemRoot\System32\D3DCompiler_47.dll"
 ```
 
 - 源码工作树必须干净且提交与锁文件一致。已有版本不匹配时用 `-SourceRoot D:\code\hdr210-clean -FetchSources` 指向新的空目录。`-FetchSources` 只补齐缺失仓库，不会覆盖本地修改。
-- 默认 `-Config staged` 使用 [随仓发行配置](hdr210/reference)。`-Config modernz-zh` 额外使用锁定的 `mpv.config`，缺少时自动获取。修改网页、播放器或 SDK 后需完整编译。重新打包时指定与原构建相同的 `-Backend`。
+- The staged and modernz-zh options are compatibility aliases for the same [canonical Chinese standalone policy](hdr210/standalone-player.profile.json). Repackage using the original backend; new binaries or SDK require a full build.
 - 完整构建依次运行参数与运动回归、CMake 编译和安装 libmadvr SDK、CTest、Meson/Ninja 编译 mpv、收集 DLL、检查菜单和预设，并仅用系统 PATH 启动播放器。传入片源后另用隔离配置静音短播，检查 HDR 映射或 SDR 回退。D3D11 的 HDR 测试还覆盖关闭零拷贝。
 - 每次使用新的输出目录，默认是 `out\<后端>-<UTC时间>\`。运行 `portable\mpv.exe`，分发 `hdr210-d3d11.zip` 或 `hdr210-vulkan.zip`。`build.log` 记录命令和测试，`manifest.json` 记录版本、SHA-256 和实播项目。
 
@@ -83,7 +83,7 @@ SDK 缓存键由 `packages.json` 和 `fetch_mpv_sdk.py` 的哈希生成。命中
 
 ### 从私有 Release 恢复依赖
 
-[hdr210-gpu 私有 Release](https://github.com/longmao3663/hdr210-gpu/releases/tag/hdr210-deps-20261211-v1) 保存 `hdr210-deps.zip` 和逐文件校验清单 `manifest.json`。ZIP 共 134 项，包含 130 个 UCRT64 包、Lua、DXC、Vulkan Headers 和 CivetWeb 构建源码。Windows 工具链仍按上文安装，三个私有 Git 工作树及可选的 `mpv.config` 另行检出。
+[hdr210-gpu 私有 Release](https://github.com/longmao3663/hdr210-gpu/releases/tag/hdr210-deps-20261211-v1) 保存 `hdr210-deps.zip` 和逐文件校验清单 `manifest.json`。ZIP 共 134 项，包含 130 个 UCRT64 包、Lua、DXC、Vulkan Headers 和 CivetWeb 构建源码。Windows 工具链仍按上文安装，三个私有 Git 工作树 另行检出。
 
 ```powershell
 # 新机器首次构建。检出锁定源码，并从私有 Release 恢复两个后端的依赖

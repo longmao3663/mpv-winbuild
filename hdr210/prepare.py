@@ -23,26 +23,18 @@ def git(repo, *args):
     return subprocess.check_output(['git', '-C', str(repo), *args], text=True).strip()
 
 
-def sources(root, download, modernz, config_checkout):
+def sources(root, download):
     repos = {}
     for name, commit in LOCK['repositories'].items():
-        if name == 'mpv.config' and not modernz:
-            continue
         path = root / name
-        if name == 'mpv.config' and not path.exists():
-            path = config_checkout
-        if (download or name == 'mpv.config') and not path.exists():
+        if download and not path.exists():
             path.parent.mkdir(exist_ok=True, parents=True)
             with tempfile.TemporaryDirectory(dir=path.parent) as temp:
                 checkout = Path(temp) / name
                 url = f"https://github.com/{LOCK['owner']}/{name}.git"
                 subprocess.run(['git', 'init', '-q', checkout], check=True)
                 git(checkout, 'remote', 'add', 'origin', url)
-                fetch_options = ['--depth=1', '--no-tags']
-                if name == 'mpv.config':
-                    fetch_options.append('--filter=blob:none')
-                    git(checkout, 'sparse-checkout', 'set', 'src/common', 'src/modernz')
-                git(checkout, 'fetch', *fetch_options, 'origin', commit)
+                git(checkout, 'fetch', '--depth=1', '--no-tags', 'origin', commit)
                 git(checkout, 'checkout', '-q', '--detach', commit)
                 checkout.rename(path)
         if not (path / '.git').exists():

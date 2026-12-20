@@ -56,7 +56,7 @@ python.exe -B hdr210/pack_dependencies.py .cache/hdr210 .cache/hdr210/sources/mp
 - `portable/mpv.exe` 为播放器，`hdr210-<后端>.zip` 为独立压缩包。
 - `manifest.json` 记录源码、工具、输入和成品 SHA-256 及已实播项目。`build.log` 记录命令与编译、测试输出。实播另有 hdr.log、sdr.log 或 hdr-copy.log。
 - `-RepackageFrom` 指向同一后端的完整成功构建。修改菜单、预设、Lua 和发行配置时可复用原 SDK、播放器及依赖目录。修改 V5 网页、播放器或 SDK 时执行完整构建。
-- 默认 `staged` 使用 reference 内的发行配置。可选 `modernz-zh` 从锁定的 mpv.config 检出 common、modernz 及中文配置，按 build.js 同一顺序合并，再安装 HDR210 菜单与预设。优先使用源码根目录的 mpv.config，缺少时自动检出到缓存。
+- The staged and modernz-zh options are compatibility aliases for the same [canonical Chinese standalone policy](standalone-player.profile.json). Repackage using the original backend; new binaries or SDK require a full build.
 - 手工确认 Mode 1 与 ICtCp 切换、暂停、正反精确 seek、切源、保存和重启、V5 调参。物理 4K60 需要实机另验。
 
 ## GitHub Actions

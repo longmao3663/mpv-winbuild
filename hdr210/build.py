@@ -12,6 +12,7 @@ import sys
 from package_mpv_hdr210 import package
 from restore_dependencies import RELEASE, prepare_civetweb, restore
 from prepare import HERE, LOCK, dependencies, digest, git, sdk_root, sources
+from standalone_profile import profile_signature
 
 ROOT = HERE.parent
 
@@ -72,28 +73,11 @@ def compile_player(repos, run, cache, vulkan, execute):
     return deps, env
 
 
-def reference(repos, run):
-    if 'mpv.config' not in repos:
-        return HERE / 'reference'
-    # Reproduce the locked build.js modernz_zh overlay without building the other eight ZIPs.
-    repo = repos['mpv.config']
-    src = repo / 'src'
-    dest = run / 'reference/portable_config'
-    shutil.copytree(src / 'common', dest)
-    shutil.copytree(src / 'modernz', dest, dirs_exist_ok=True)
-    shutil.copy2(src / 'input.conf', dest / 'input.conf')
-    recipe = (repo / 'build.js').read_text(encoding='utf-8')
-    language = re.search(r'suffix:\s*"zh",\s*file:\s*"input.conf",\s*mpvConf:\s*\x60([^\x60]+)\x60', recipe)
-    if not language:
-        raise RuntimeError('Check the modernz_zh configuration recipe')
-    (dest / 'mpv.conf').write_text(language[1] + '\n' + (src / 'mpv.conf').read_text(encoding='utf-8'),
-                                   encoding='utf-8')
-    return dest.parent
-
-
 def verify_portable(run, backend, clips, execute):
     portable = run / 'portable'
     config = portable / 'portable_config'
+    from windows_portable_profile import check_contract, read_profile_lock
+    check_contract(portable, read_profile_lock(), f'windows-{backend}')
     menu = json.loads((config / 'hdr210/menu.json').read_text(encoding='utf-8'))
     bindings = (config / 'input.conf').read_text(encoding='utf-8')
     if bindings.count('script-message-to hdr210 menu smooth_motion #menu:') != 1:
@@ -128,7 +112,8 @@ def verify_portable(run, backend, clips, execute):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--backend', choices=['d3d11', 'vulkan'], default='d3d11')
-    parser.add_argument('--config', choices=['staged', 'modernz-zh'], default='staged')
+    parser.add_argument('--config', choices=['staged', 'modernz-zh'], default='staged',
+                        help='legacy aliases for the same canonical Chinese standalone profile')
     parser.add_argument('--fetch', action='store_true')
     parser.add_argument('--restoredeps', action='store_true')
     parser.add_argument('--restoreonly', action='store_true')
@@ -149,11 +134,11 @@ def main():
     if args.r2standalonelock and not args.r2standalonearchive:
         parser.error('--r2standalonelock requires --r2standalonearchive')
     if args.r2standalonearchive:
-        if args.backend != 'd3d11' or args.config != 'staged' or any((
+        if args.backend != 'd3d11' or any((
             args.fetch, args.sourceroot, args.cache, args.restoreonly, args.restoredeps,
             args.dependencyarchive, args.withsdk, args.flylabelpatch, args.repackagefrom,
         )):
-            parser.error('--r2standalonearchive is a locked offline D3D11 workflow with the staged zh profile')
+            parser.error('--r2standalonearchive is a locked offline D3D11 workflow with the canonical zh profile')
         if not (args.r2standalonelock and args.buildroot and args.hdrclip and args.sdrclip):
             parser.error('--r2standalonearchive requires --r2standalonelock, --buildroot, --hdrclip and --sdrclip')
         from windows_portable_profile import build_candidate
@@ -203,7 +188,7 @@ def main():
             print('\n'.join(row[:400] for row in tail))
             result.check_returncode()
 
-    repos = sources(source_root, args.fetch, args.config == 'modernz-zh', cache / 'mpv.config')
+    repos = sources(source_root, args.fetch)
     analysis = repos['madvr-analysis']
     regression_tests(analysis, run, execute)
     inputs = {name: LOCK['repositories'][name] for name in repos}
@@ -225,8 +210,8 @@ def main():
             app_sdk = build_app_sdk(repos['mpv-src'], run, run / 'sdk', deps, env,
                                     args.backend, fly_patch, execute)
 
-    print('Packaging', args.backend, args.config, flush=True)
-    package(reference(repos, run), binaries / 'mpv-build', sdk_root(cache) / 'bin',
+    print('Packaging', args.backend, 'canonical-zh', flush=True)
+    package(HERE / 'reference', binaries / 'mpv-build', sdk_root(cache) / 'bin',
             run / 'portable', repos['mpv-src'], binaries / 'sdk', args.backend)
     verify_portable(run, args.backend, clips, execute)
     portable = run / 'portable'
@@ -239,7 +224,8 @@ def main():
         tools = previous['tools']
     builder_files = {p.relative_to(HERE).as_posix(): digest(p) for p in sorted(HERE.rglob('*'))
                      if p.is_file() and '__pycache__' not in p.parts}
-    manifest = dict(builder_files=builder_files, backend=args.backend, config=args.config, sources=inputs, tools=tools,
+    manifest = dict(builder_files=builder_files, backend=args.backend, config='canonical-zh', sources=inputs, tools=tools,
+                    standalone_profile=profile_signature(f'windows-{args.backend}'),
                     builder=git(ROOT, 'rev-parse', 'HEAD'), lock=digest(HERE / 'sources.lock.json'),
                     packages=digest(HERE / 'packages.json'), files=hashes,
                     playback=[label for label, clip in clips.items() if clip],

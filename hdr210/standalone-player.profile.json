@@ -1,0 +1,58 @@
+{
+  "schema": 1,
+  "defaults": {
+    "vo": "gpu-next",
+    "load-scripts": "yes",
+    "sub-auto": "fuzzy",
+    "audio-file-auto": "fuzzy",
+    "blend-subtitles": "yes",
+    "save-position-on-quit": "yes",
+    "watch-later-options-remove": [
+      "sub-pos",
+      "osd-margin-y"
+    ],
+    "autocreate-playlist": "same",
+    "directory-mode": "ignore",
+    "volume": "70",
+    "volume-max": "120"
+  },
+  "windows": {
+    "load-context-menu": "yes",
+    "osc": "no",
+    "border": "no",
+    "force-window": "immediate",
+    "idle": "yes",
+    "autofit": "50%",
+    "target-colorspace-hint": "yes",
+    "tone-mapping": "spline",
+    "hdr-contrast-recovery": "0.30",
+    "hdr-contrast-smoothness": "3.5",
+    "icc-profile-auto": "no",
+    "sub-color": "#dadee3",
+    "sub-font-size": "36",
+    "contrast": "5",
+    "saturation": "3",
+    "osd-level": "1",
+    "osd-status-msg": "${time-pos}/${duration}\\n🕒 ${clock}",
+    "osd-font-size": "10",
+    "osd-align-x": "right",
+    "osd-bar": "no",
+    "osd-outline-size": "0",
+    "osd-bold": "yes"
+  },
+  "profiles": {
+    "windows-d3d11": {
+      "gpu-api": "d3d11",
+      "hwdec": "d3d11va",
+      "d3d11va-zero-copy": "yes"
+    },
+    "windows-vulkan": {
+      "gpu-api": "vulkan",
+      "hwdec": "vulkan"
+    },
+    "linux-vulkan": {
+      "gpu-api": "vulkan",
+      "hwdec": "auto-safe"
+    }
+  }
+}

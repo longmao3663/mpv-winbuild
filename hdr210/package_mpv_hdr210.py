@@ -1,4 +1,4 @@
-"""Assemble the HDR210 player with the configuration of a reference Windows release."""
+"""Assemble the HDR210 player with the canonical Windows standalone profile."""
 
 import argparse
 import json
@@ -277,32 +277,18 @@ def package(reference, build, sdk, out, mpv_source=ROOT.parents[1] / 'mpv-src', 
     shutil.copy2(mpv_source / 'subprojects/cinema-civetweb/LICENSE.md', out / 'LICENSE.CivetWeb.md')
     shutil.copy2(hdr210_sdk / 'share/doc/libmadvr/LICENSE.LGPL', out / 'LICENSE.libmadvr.LGPL')
     shutil.copy2(ROOT / 'hdr210-portable-readme.md', out / 'README-HDR210.md')
+    from windows_portable_profile import check_contract, install_profile_assets, read_profile_lock
+    profile = read_profile_lock()
+    platform = f'windows-{gpu_api}'
+    install_profile_assets(reference, out, platform, profile)
     config = out / 'portable_config'
-    original = reference / 'portable_config'
-    config.mkdir()
-    for name in ('scripts', 'script-opts', 'fonts', 'shaders', 'switch-opts'):
-        if (original / name).is_dir():
-            shutil.copytree(original / name, config / name)
     (config / 'script-opts').mkdir(exist_ok=True)
     (config / 'scripts').mkdir(exist_ok=True)
-    if (reference / 'mpv').is_dir():
-        shutil.copytree(reference / 'mpv', out / 'mpv')
+    font_config = reference / 'mpv' / 'fonts.conf'
+    if font_config.is_file():
+        (out / 'mpv').mkdir()
+        shutil.copy2(font_config, out / 'mpv' / 'fonts.conf')
 
-    defaults = (original / 'mpv.conf').read_text(encoding='utf-8-sig')
-    # Reuse previously packaged configuration without adding a second managed block.
-    defaults = re.sub(r'\A# HDR210 Windows video output\nvo=gpu-next\n'
-                      r'(?:gpu-api=d3d11\nhwdec=d3d11va\nd3d11va-zero-copy=yes\n|'
-                      r'gpu-api=vulkan\nhwdec=vulkan\n)\n?', '', defaults)
-    defaults = re.sub(r'(?ms)^\[(?:win|linux|macos-arm)\]\s*\n.*?(?=^\[|\Z)', '', defaults)
-    defaults = re.sub(r'^hwdec\s*=.*\n?', '', defaults, flags=re.M)
-    if not re.search(r'^load-context-menu\s*=', defaults, re.M):
-        defaults = 'load-context-menu=yes\n' + defaults
-    video_output = ('gpu-api=vulkan\nhwdec=vulkan\n' if gpu_api == 'vulkan' else
-                    'gpu-api=d3d11\nhwdec=d3d11va\nd3d11va-zero-copy=yes\n')
-    defaults = '# HDR210 Windows video output\nvo=gpu-next\n' + video_output + '\n' + defaults
-    (config / 'mpv.conf').write_text(defaults, encoding='utf-8')
-    bindings = (original / 'input.conf').read_text(encoding='utf-8-sig')
-    (config / 'input.conf').write_text(menu_bindings(bindings), encoding='utf-8')
     shutil.copy2(ROOT / 'hdr210_portable.lua', config / 'scripts/hdr210.lua')
 
     bundle = config / 'hdr210'
@@ -315,6 +301,7 @@ def package(reference, build, sdk, out, mpv_source=ROOT.parents[1] / 'mpv-src', 
     remote.mkdir()
     for asset in ('hdr210_profiles.lua', 'hdr210_remote.lua'):
         shutil.copy2(ROOT / asset, remote / asset)
+    check_contract(out, profile, platform)
     copy_dependencies(out / 'mpv.exe', sdk, out, hdr210_sdk)
 
 

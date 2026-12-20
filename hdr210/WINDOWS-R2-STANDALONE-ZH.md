@@ -1,5 +1,21 @@
 # Windows R2 独立 mpv 中文发行 profile
 
+## Canonical playback configuration
+
+All standalone release entry points use [standalone-player.profile.json](standalone-player.profile.json).
+Staged and modernz-zh are equivalent Windows command-line aliases, not separate defaults.
+The locked Windows R2 D3D11 route and the regular Windows D3D11/Vulkan route render the same policy;
+neither copies another mpv.conf. Verify the manifest's platform, policy digest, and generated configuration digest.
+The SDK binary form does not install standalone configuration. Linux uses the same playback defaults, without
+Windows-specific options or menu assets.
+
+Restored from the former Windows portable release: D3D11VA zero-copy, target colorspace hint, explicit
+native spline and contrast recovery, the old subtitle and OSD appearance, framing, and color controls.
+Shared defaults enable fuzzy external subtitles and audio, subtitle blending, local playback-resume writes,
+same-type adjacent playlists, and initial/cap volumes of 70/120. New watch-later files are written only at runtime;
+do not package any machine's watch state or network/updater scripts. No change to passthrough defaults,
+motion ownership, or drivers; logs remain available for diagnosis instead of suppressing all messages.
+
 此入口仅接收锁定的 Windows R2 独立 mpv.exe 包，不处理 YU Player 的 Flutter ZIP 或嵌入式 SDK。现有 Windows D3D11、Vulkan、Linux、应用 SDK 及 RepackageFrom 的源码锁和默认命令不改。
 
 ## 运行

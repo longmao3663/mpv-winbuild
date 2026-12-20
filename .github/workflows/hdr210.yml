@@ -7,6 +7,7 @@ on:
         options: [d3d11, vulkan]
         default: d3d11
       config:
+        description: Legacy aliases for the same canonical Chinese standalone configuration
         type: choice
         options: [staged, modernz-zh]
         default: staged
@@ -57,13 +58,6 @@ jobs:
           ref: ${{ steps.lock.outputs.madvr_analysis }}
           path: .cache/sources/madvr-analysis
           token: ${{ secrets.HDR210_READ_TOKEN }}
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        if: inputs.config == 'modernz-zh'
-        with:
-          repository: longmao3663/mpv.config
-          ref: ${{ steps.lock.outputs.mpv_config }}
-          path: .cache/sources/mpv.config
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:

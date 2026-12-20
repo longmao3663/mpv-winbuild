@@ -7,8 +7,11 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
+from package_mpv_hdr210 import package
+from standalone_profile import load_policy, profile_signature, render_config
+
 from windows_portable_profile import (
-    HERE, MENU, archived_members, build_candidate, compose_profile,
+    HERE, MENU, archived_members, build_candidate, check_contract, compose_profile,
     extract_pinned_r2, filter_legacy_bindings, member_name, profile_bytes, read_profile_lock,
 )
 
@@ -42,6 +45,71 @@ class WindowsStandaloneR2Tests(unittest.TestCase):
         for term in (b'cycle_interp',b'_danmaku',b'check-config-update',b'open-browser-link',
                      b' set video-sync',b' cycle interpolation',b' mpvnet ',b' recentmenu/'):
             self.assertNotIn(term,stage['input.conf'])
+
+    def test_public_reference_is_exact_asset_allowlist(self):
+        ref=HERE/'reference'/'portable_config'
+        files={p.relative_to(ref).as_posix() for p in ref.rglob('*') if p.is_file()}
+        self.assertEqual(files,set(self.profile['files']))
+
+    def test_official_and_locked_packagers_render_same_policy(self):
+        root=Path(self.root)
+        build=root/'build'
+        mpv_src=root/'mpv-src'
+        sdk=root/'sdk'
+        res={build/'mpv.exe',build/'mpv.com',mpv_src/'LICENSE.GPL',mpv_src/'LICENSE.LGPL',
+             mpv_src/'subprojects/cinema-civetweb/LICENSE.md',sdk/'bin/libmadvr.dll',
+             sdk/'share/doc/libmadvr/LICENSE.LGPL'}
+        for p in res:
+            p.parent.mkdir(parents=True,exist_ok=True)
+            p.write_bytes(b'unit-test placeholder')
+        assets=profile_bytes(HERE/'reference/portable_config',self.profile)
+        for backend in ('d3d11','vulkan'):
+            with self.subTest(backend=backend), patch('package_mpv_hdr210.import_libraries',return_value={'libmadvr.dll'}), patch('package_mpv_hdr210.copy_dependencies'):
+                platform=f'windows-{backend}'
+                out=root/backend
+                package(HERE/'reference',build,sdk/'bin',out,mpv_src,sdk,backend)
+                config=out/'portable_config'/'mpv.conf'
+                self.assertEqual(config.read_bytes(),compose_profile(assets,platform)['mpv.conf'])
+                self.assertEqual(config.read_bytes(),render_config(platform).encode('utf-8'))
+                self.assertEqual((out/'portable_config'/'input.conf').read_bytes(),
+                                 compose_profile(assets,platform)['input.conf'])
+                self.assertFalse((out/'portable_config'/'scripts'/'config-update.lua').exists())
+                config.write_bytes(config.read_bytes()+b'volume=120\n')
+                with self.assertRaisesRegex(ValueError,'does not match the canonical profile'):
+                    check_contract(out,self.profile,platform)
+
+    def test_profile_validation_rejects_cross_layer_and_json_duplicate_options(self):
+        file=Path(self.root)/'fault.json'
+        policy=load_policy()
+        policy['profiles']['linux-vulkan']['vo']='gpu'
+        file.write_text(json.dumps(policy),encoding='utf8')
+        with patch('standalone_profile.POLICY_FILE',file), self.assertRaisesRegex(ValueError,'Repeated standalone option'):
+            render_config('linux-vulkan')
+        file.write_text('{"schema":1,"schema":1}',encoding='utf8')
+        with patch('standalone_profile.POLICY_FILE',file), self.assertRaisesRegex(ValueError,'Duplicate standalone profile key'):
+            render_config('linux-vulkan')
+
+    def test_profiles_share_policy_and_each_hashes_the_exact_config(self):
+        import hashlib
+        configurations={}
+        signatures={}
+        for backend in ('windows-d3d11','windows-vulkan','linux-vulkan'):
+            config=render_config(backend)
+            configurations[backend]=config
+            info=profile_signature(backend)
+            signatures[backend]=info
+            self.assertEqual(info['configuration_sha256'],hashlib.sha256(config.encode()).hexdigest())
+            self.assertEqual(config.count('watch-later-options-remove='),2)
+            for entry in ('sub-auto=fuzzy','audio-file-auto=fuzzy','blend-subtitles=yes','volume=70',
+                          'save-position-on-quit=yes','autocreate-playlist=same'):
+                self.assertIn(entry+'\n',config)
+        self.assertEqual(len({x['policy_sha256'] for x in signatures.values()}),1)
+        self.assertEqual(len({x['configuration_sha256'] for x in signatures.values()}),3)
+        self.assertIn('d3d11va-zero-copy=yes\n',configurations['windows-d3d11'])
+        self.assertNotIn('d3d11va-zero-copy',configurations['windows-vulkan'])
+        self.assertNotIn('d3d11',configurations['linux-vulkan'])
+        self.assertNotIn('target-colorspace-hint',configurations['linux-vulkan'])
+        self.assertIn('hwdec=auto-safe\n',configurations['linux-vulkan'])
 
     def test_unsafe_input_removed_but_retains_local_options(self):
         unwanted=(
