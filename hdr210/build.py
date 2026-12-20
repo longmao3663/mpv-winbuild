@@ -133,6 +133,10 @@ def main():
     parser.add_argument('--restoredeps', action='store_true')
     parser.add_argument('--restoreonly', action='store_true')
     parser.add_argument('--dependencyarchive', type=Path)
+    parser.add_argument('--r2standalonearchive', type=Path,
+                        help='verified Windows R2 CPlayer ZIP, repack as ModernZ zh only')
+    parser.add_argument('--r2standalonelock', type=Path,
+                        help='externally supplied audited Windows artifact identity lock')
     parser.add_argument('--withsdk', action='store_true',
                         help='build private portable player and app SDK from engine-master.lock.json')
     parser.add_argument('--flylabelpatch', type=Path,
@@ -142,6 +146,26 @@ def main():
     args = parser.parse_args()
     if sys.version_info < (3, 14):
         parser.error('Python 3.14 or newer is required for .tar.zst archives')
+    if args.r2standalonelock and not args.r2standalonearchive:
+        parser.error('--r2standalonelock requires --r2standalonearchive')
+    if args.r2standalonearchive:
+        if args.backend != 'd3d11' or args.config != 'staged' or any((
+            args.fetch, args.sourceroot, args.cache, args.restoreonly, args.restoredeps,
+            args.dependencyarchive, args.withsdk, args.flylabelpatch, args.repackagefrom,
+        )):
+            parser.error('--r2standalonearchive is a locked offline D3D11 workflow with the staged zh profile')
+        if not (args.r2standalonelock and args.buildroot and args.hdrclip and args.sdrclip):
+            parser.error('--r2standalonearchive requires --r2standalonelock, --buildroot, --hdrclip and --sdrclip')
+        from windows_portable_profile import build_candidate
+        from windows_portable_smoke import runtime_report
+        try:
+            ready = build_candidate(args.r2standalonearchive, args.buildroot.resolve(),
+                        {'hdr': args.hdrclip.resolve(strict=True), 'sdr': args.sdrclip.resolve(strict=True)},
+                        smoke=runtime_report, lockfile=args.r2standalonelock.resolve(strict=True))
+        except (ValueError, RuntimeError, OSError) as e:
+            parser.error(str(e))
+        print('Verified extracted Windows R2 standalone:', ready)
+        return
     if args.flylabelpatch and (not args.withsdk or args.backend != 'd3d11'):
         parser.error('--flylabelpatch requires --withsdk --backend d3d11')
     if args.withsdk and (args.repackagefrom or args.restoreonly):
