@@ -10,9 +10,11 @@ import shutil
 import subprocess
 import sys
 import tarfile
+from tempfile import TemporaryDirectory
 
 from dual_artifacts import (LOCKFILE, MASTER, clean_probe_env, output,
                             probe_command, publish_manifest, require, sha)
+from linux_standalone import CONFIG, LAUNCHER, retrofit, source_assets, verify_archive
 
 HERE = Path(__file__).resolve().parent
 PLACEBO = MASTER["linux"]["libplacebo_soname"]
@@ -165,9 +167,16 @@ def main():
     require((Path(output("pkg-config", "--variable=libdir", "libplacebo")) / PLACEBO).resolve()
             == placebo_lib, "SDK and pkg-config select different libplacebo objects")
     require(args.libplacebo_license.is_file(), "Provide the exact libplacebo license file")
+    dep_notices = ()
     if args.dependency_notices:
         args.dependency_notices = args.dependency_notices.resolve(strict=True)
         require(args.dependency_notices.is_dir(), "Dependency notices must be a directory")
+        candidates = list(args.dependency_notices.rglob("*"))
+        require(all(not p.is_symlink() and (p.is_dir() or any(
+                    word in p.name.lower() for word in ("copyright", "license", "copying", "notice")))
+                    for p in candidates), "Only matching legal notices may be staged")
+        dep_notices = tuple(p.relative_to(args.dependency_notices).as_posix()
+                            for p in candidates if p.is_file())
     out = args.output.absolute()
     require(not out.exists() and not out.is_symlink(), "Build output must be new")
     out.mkdir(parents=True, mode=0o700)
@@ -263,39 +272,44 @@ def main():
             shutil.copy2(mpv / "subprojects/cinema-civetweb/LICENSE.md", notices / "CivetWeb")
             config = root / "portable_config"
             shutil.copytree(root / "etc/mpv", config)
-            (config / "mpv.conf").write_text("vo=gpu-next\ngpu-api=vulkan\nhwdec=auto-safe\n", encoding="ascii")
+            (config / "mpv.conf").write_bytes(CONFIG)
             launcher = root / "run-mpv.sh"
-            launcher.write_text('#!/bin/sh\nset -eu\nhere=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)\n'
-                                'exec "$here/bin/mpv" --config-dir="$here/portable_config" "$@"\n',
-                                encoding="ascii")
+            launcher.write_bytes(LAUNCHER)
             launcher.chmod(0o755)
+            retrofit(root, source_assets(mpv), dep_notices=dep_notices)
         else:
             for header in (sdk / "include").glob("hdr210*.h"):
                 shutil.copy2(header, root / "include")
             reloc_pc(root)
             app_lock(root)
 
+        metadata = ({"linux_portable_contract": 2, "packager_revision":
+                     output("git", "-C", HERE, "rev-parse", "HEAD")} if cli else {})
         publish_manifest(root, schema=1, platform="linux-x86_64", backend="vulkan",
                          consumer="generic", product=name, engine=MASTER["repositories"],
                          engine_lock_sha256=sha(LOCKFILE), client_api=MASTER["client_api"],
                          libplacebo=PLACEBO, libplacebo_sha256=sha(placebo_lib),
-                         shader_test_profile="P3/P4", meson=flags[:3] + flags[4:] + switches,
+                         shader_test_profile="P3/P4",
+                         meson=[f for f in flags if not f.startswith("-Dhdr210-sdk=")] + switches,
                          tools={n: output(n, "--version", env=env).splitlines()[0]
                                 for n in ("gcc", "cmake", "ninja", "meson", "dxc", "spirv-val")},
-                         ffmpeg=output("pkg-config", "--modversion", "libavcodec"), private=True)
-        if cli:
-            version = output(binary, "--no-config", "--version", env=clean_probe_env())
-            require(f'g{MASTER["repositories"]["mpv-src"][:7]}' in version and "dirty" not in version,
-                    f"Wrong CLI version: {version}")
-            require((config / "scripts/hdr210.lua").is_file(), "CLI HDR210 Lua didn't stage")
-            execute([binary, "--no-config", "--version"], env=clean_probe_env(), cwd=root)
-            if args.clip:
-                execute([binary, "--no-config", "--vo=null", "--ao=null", "--frames=12",
-                         args.clip.resolve(strict=True)], env=clean_probe_env(), cwd=root, timeout=45)
-        else:
+                         ffmpeg=output("pkg-config", "--modversion", "libavcodec"), private=True,
+                         **metadata)
+        if not cli:
             execute(probe_command(root), env=clean_probe_env(), cwd=root, timeout=45)
         archive = out / f"mpv-hdr210-linux-x64-{name}.tar.gz"
-        make_tar(root, archive)
+        if cli:
+            # The last gate exercises the archive, not the clean build tree.
+            # Use a sibling staging directory so a failed verification leaves no release archive.
+            with TemporaryDirectory(prefix=".linux-cli-", dir=out) as temp:
+                staged = Path(temp) / archive.name
+                make_tar(root, staged)
+                verify_archive(staged, mpv, args.clip, dep_notices)
+                archive.hardlink_to(staged)
+                staged.with_suffix(staged.suffix + ".sha256").rename(
+                    archive.with_suffix(archive.suffix + ".sha256"))
+        else:
+            make_tar(root, archive)
     require(sha(out / "standalone/lib/libmadvr.so") == sha(out / "app-sdk/lib/libmadvr.so"),
             "Products do not contain the same libmadvr")
     for path, name in ((mpv, "mpv-src"), (hdr, "hdr210-gpu")):
