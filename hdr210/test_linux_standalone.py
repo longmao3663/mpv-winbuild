@@ -20,7 +20,7 @@ class LinuxStandaloneTest(unittest.TestCase):
             for name, asset in self.assets.items():
                 self.f(f"{config}/{name}", asset)
         self.f("bin/mpv").chmod(0o755)
-        self.f("run-mpv.sh", linux.LAUNCHER).chmod(0o755)
+        self.f("run-mpv.sh", linux.LEGACY_LAUNCHER).chmod(0o755)
         self.f("portable_config/mpv.conf", linux.CONFIG)
         for p in (*linux.LICENSES, *("lib/"+str(n) for n in linux.CORE)):
             self.f(p)
@@ -37,6 +37,8 @@ class LinuxStandaloneTest(unittest.TestCase):
         self.assertEqual(linux.BINDINGS, (self.root/"portable_config/input.conf").read_bytes())
         self.assertIn("madVR HDR210".encode(), (self.root/"README-LINUX.txt").read_bytes())
         self.assertEqual(engine, (self.root/"bin/mpv").read_bytes())
+        self.assertEqual(linux.LAUNCHER, (self.root/"run-mpv.sh").read_bytes())
+        self.assertFalse((self.root/"portable_config/script-opts").exists())
         archive = self.tmp/"linux-r2.tar.gz"
         linux.pack_archive(self.root, archive)
         self.assertEqual(linux.sha(archive), linux.archive_sha(archive))

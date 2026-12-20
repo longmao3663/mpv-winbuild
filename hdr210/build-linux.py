@@ -276,7 +276,7 @@ def main():
             launcher = root / "run-mpv.sh"
             launcher.write_bytes(LAUNCHER)
             launcher.chmod(0o755)
-            retrofit(root, source_assets(mpv), dep_notices=dep_notices)
+            retrofit(root, source_assets(mpv), dep_notices=dep_notices, legacy=False)
         else:
             for header in (sdk / "include").glob("hdr210*.h"):
                 shutil.copy2(header, root / "include")

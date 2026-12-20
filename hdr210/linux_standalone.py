@@ -22,9 +22,17 @@ ASSETS = {
 BINDINGS = ("Ctrl+Alt+h script-message-to hdr210 menu main\n"
             "Ctrl+Alt+d script-message-to hdr210 demo\n").encode()
 CONFIG = b"vo=gpu-next\ngpu-api=vulkan\nhwdec=auto-safe\n"
+LEGACY_LAUNCHER = (b'#!/bin/sh\nset -eu\n'
+                   b'here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)\n'
+                   b'exec "$here/bin/mpv" --config-dir="$here/portable_config" "$@"\n')
 LAUNCHER = (b'#!/bin/sh\nset -eu\n'
             b'here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)\n'
-            b'exec "$here/bin/mpv" --config-dir="$here/portable_config" "$@"\n')
+            b'config="$here/portable_config"\n'
+            b'if [ ! -d "$config/script-opts" ]; then\n'
+            b'    (umask 077; mkdir -p -- "$config/script-opts") 2>/dev/null ||\n'
+            b'        printf "%s\\n" "HDR210: configuration directory is read-only; profile changes cannot be saved." >&2\n'
+            b'fi\n'
+            b'exec "$here/bin/mpv" --config-dir="$config" "$@"\n')
 README = """mpv + HDR210 — Ubuntu 24.04 x86-64 portable CLI
 解压整个目录到新位置，运行 ./run-mpv.sh /path/to/movie.mkv。
 Ctrl+Alt+H 打开 madVR HDR210 中文/英文菜单；Ctrl+Alt+D 切换分屏。
@@ -56,7 +64,7 @@ def source_assets(mpv):
         for dst, name in ASSETS.items()}
 
 
-def audit(root, assets, version=2, dep_notices=()):
+def audit(root, assets, version=2, dep_notices=(), legacy=True):
     """Strict, Linux-specific release inventory. Reject state even if rehashed."""
     left = {f"etc/mpv/{p}" for p in ASSETS}
     right = {f"portable_config/{p}" for p in ASSETS}
@@ -85,7 +93,8 @@ def audit(root, assets, version=2, dep_notices=()):
         for owner in ("etc/mpv", "portable_config"):
             require((root / owner / relative).read_bytes() == pinned_bytes,
                     f"Linux HDR210 asset differs from locked mpv source: {owner}/{relative}")
-    require((root / "run-mpv.sh").read_bytes() == LAUNCHER and
+    expected_launcher = LEGACY_LAUNCHER if version == 1 and legacy else LAUNCHER
+    require((root / "run-mpv.sh").read_bytes() == expected_launcher and
             (root / "portable_config/mpv.conf").read_bytes() == CONFIG,
             "Wrong Linux launcher or runtime defaults")
     require(os.access(root / "run-mpv.sh", os.X_OK) and os.access(root / "bin/mpv", os.X_OK),
@@ -98,9 +107,10 @@ def audit(root, assets, version=2, dep_notices=()):
     require(schema.get("fields") and schema.get("builtin_profiles"), "HDR210 menu schema incomplete")
 
 
-def retrofit(root, assets, dep_notices=()):
+def retrofit(root, assets, dep_notices=(), legacy=True):
     """Promote only a verified pre-v2 stage; leave engine bytes unchanged."""
-    audit(root, assets, version=1, dep_notices=dep_notices)
+    audit(root, assets, version=1, dep_notices=dep_notices, legacy=legacy)
+    (root / "run-mpv.sh").write_bytes(LAUNCHER)
     (root / "portable_config/input.conf").write_bytes(BINDINGS)
     (root / "README-LINUX.txt").write_bytes(README)
     audit(root, assets, dep_notices=dep_notices)
@@ -234,6 +244,17 @@ def smoke(root, parent, clip=None):
                 until("user-data/mpv/console/open", lambda v: v is True)
                 rpc("keypress", "ESC")
                 until("user-data/mpv/console/open", lambda v: v is False)
+                # Opening the menu is not proof the freshly extracted config
+                # can save a change. Linux profiles need script-opts on first run.
+                profile = root/"portable_config/script-opts/hdr210.json"
+                revision = state["revision"]
+                for mode in ("mpv", "madvr"):
+                    rpc("script-message-to", "hdr210", "set", "mapping_mode", mode)
+                    saved = until("user-data/hdr210", lambda v: isinstance(v, dict)
+                                  and v.get("mapping_mode") == mode and v["revision"] > revision)
+                    require(json.loads(profile.read_text(encoding="utf-8"))["mapping_mode"] == mode,
+                            "Linux HDR210 setting did not persist in the extracted profile")
+                    revision = saved["revision"]
                 if clip:
                     rpc("loadfile", str(clip.resolve(strict=True)), "replace")
                     until("video-params", lambda v: isinstance(v, dict) and v.get("w", 0) > 0)
@@ -242,7 +263,7 @@ def smoke(root, parent, clip=None):
                 rpc("quit")
                 require(proc.wait(8) == 0, "Linux portable CLI did not quit normally")
             print(json.dumps({"linux_cli": "ok", "lua_menu": "hotkey opened and closed console",
-                              "mode":state["mapping_mode"],"decoded":bool(clip)}))
+                              "mode":state["mapping_mode"],"profile_round_trip":True,"decoded":bool(clip)}))
         finally:
             if proc.poll() is None:
                 proc.terminate()
