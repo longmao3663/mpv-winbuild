@@ -107,6 +107,7 @@ local last_single_mode = state.mapping_mode == 'split' and 'madvr' or state.mapp
 
 local active, restore, applied, filter, rejected = false, {}, {}, nil, nil
 local dovi_active = false
+local layered_dv_latched, other_dv_latched, native_dv_active = false, false, false
 local playback_status = '等待视频'
 local hdr_path, hdr_fallback = 'native', nil
 local display_capability, swapchain_hdr_rejected
@@ -125,11 +126,12 @@ local function publish(message)
     mp.set_property_native('user-data/hdr210', {
         mapping_mode = state.mapping_mode, enabled = state.mapping_mode ~= 'mpv',
         active = active, mode = state.tone_mapping_mode,
+        effective_mapping_mode = native_dv_active and 'mpv' or state.mapping_mode,
         peak = state.peak, controller_target_multiplier = state.controller_target_multiplier,
         profile = profile, revision = revision, applied_revision = applied_revision,
         smooth_motion_enabled = state.smooth_motion_enabled,
         smooth_motion_mode = state.smooth_motion_mode,
-        status = message, demo = is_demo(),
+        status = message, demo = is_demo() and not native_dv_active,
         hdr_mode = state['hdr.mode'], hdr_output = state['hdr.output'],
         hdr_path = hdr_path, hdr_fallback = hdr_fallback,
     })
@@ -258,11 +260,52 @@ local function apply_options(options)
     end
 end
 
+-- Treat a declared layer group as Dolby Vision even when no DOVI config,
+-- RPU, or matching enhancement frame is available yet. Keep the positive
+-- evidence for the file across seeks; do not invent a Dolby profile.
+local function native_dv_required(p)
+    local profile = mp.get_property_number('current-tracks/video/dolby-vision-profile', 0)
+    local layered = mp.get_property_native('current-tracks/video/dolby-vision-layered')
+    local function present(key)
+        return mp.get_property_native(key) == true
+    end
+    if layered == true or present('current-tracks/video/dolby-vision-el-declared') or
+        (p and layered ~= false and present('video-frame-info/dolby-vision-layered-source')) or
+        (p and present('video-frame-info/dolby-vision-el-associated')) then
+        layered_dv_latched = true
+    end
+    if layered_dv_latched then return true end
+    -- Explicit, non-layered P5 remains eligible for its dedicated HDR210 path.
+    if profile == 5 then return false end
+    if profile ~= 0 or present('current-tracks/video/dolby-vision-rpu-declared') or
+        (p and (present('video-frame-info/dolby-vision-bl-parsed-metadata') or
+                present('video-frame-info/dolby-vision-bl-rpu-buffer') or
+                present('video-frame-info/dolby-vision-el-parsed-metadata') or
+                present('video-frame-info/dolby-vision-el-rpu-buffer'))) then
+        other_dv_latched = true
+    end
+    return other_dv_latched
+end
+
+local function native_dv_fallback()
+    starting_passthrough = false
+    clear()
+    native_dv_active = true
+    hdr_fallback = 'Layered or non-P5 Dolby Vision requires native mpv playback'
+    publish('Dolby Vision / Native mpv playback')
+end
+
 local function apply()
     local p = mp.get_property_native('video-dec-params')
     -- Rebuilding the filter or the VO temporarily clears the decoder property.
     local requested = state.mapping_mode ~= 'mpv'
     local demo = is_demo()
+    -- This guard must run before the transient-decoder and HDR passthrough paths.
+    if native_dv_required(p) then
+        native_dv_fallback()
+        return
+    end
+    native_dv_active = false
     if requested and not p and (active or hdr_path == 'passthrough' or starting_passthrough) then
         return
     end
@@ -1277,6 +1320,10 @@ local menu_aliases = {all='main', mapping='hdr', display='properties', highlight
                       color='gamma', output='properties', recovery='hdr_highlights', highlight='hdr',
                       hdradv='hdr_pages', shadow='hdr_highlights'}
 mp.add_hook('on_preloaded', 10, function()
+    if native_dv_required(nil) then
+        native_dv_fallback()
+        return
+    end
     local policy = state['hdr.mode']
     if reference_output or state.mapping_mode ~= 'madvr' or
         (policy ~= hdr_auto and policy ~= hdr_pass) or
@@ -1294,6 +1341,22 @@ mp.add_hook('on_preloaded', 10, function()
 end)
 mp.observe_property('video-dec-params', 'native', apply)
 mp.observe_property('current-tracks/video/dolby-vision-profile', 'number', apply)
+mp.observe_property('current-tracks/video/dolby-vision-layered', 'bool', apply)
+mp.observe_property('current-tracks/video/dolby-vision-el-declared', 'bool', apply)
+mp.observe_property('current-tracks/video/dolby-vision-rpu-declared', 'bool', apply)
+for _, key in ipairs({'dolby-vision-layered-source', 'dolby-vision-el-associated',
+                     'dolby-vision-bl-parsed-metadata', 'dolby-vision-bl-rpu-buffer',
+                     'dolby-vision-el-parsed-metadata', 'dolby-vision-el-rpu-buffer'}) do
+    mp.observe_property('video-frame-info/' .. key, 'bool', function(_, value)
+        -- Only newly observed positive evidence needs to trigger a decision.
+        if value == true and not native_dv_active then apply() end
+    end)
+end
+mp.register_event('start-file', function()
+    clear()
+    layered_dv_latched, other_dv_latched, native_dv_active = false, false, false
+    starting_passthrough, rejected = false, nil
+end)
 mp.observe_property('current-vo', 'string', apply)
 mp.add_periodic_timer(0.5, function()
     local out = mp.get_property_native('hdr210-output')
@@ -1310,6 +1373,7 @@ mp.add_periodic_timer(0.5, function()
 end)
 mp.register_event('end-file', function()
     clear()
+    layered_dv_latched, other_dv_latched, native_dv_active = false, false, false
     starting_passthrough, rejected = false, nil
     publish('等待视频')
 end)
