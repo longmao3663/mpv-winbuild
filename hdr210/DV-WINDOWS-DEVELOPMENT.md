@@ -141,3 +141,21 @@ python -B hdr210/check-dv-windows.py --profile cb1-d3d11-sdr --sdk <cb1-sdk-dir>
 This proves the new option can be selected and restored to `off`, but the
 separate actual D3D11 present/seek, MEL/FEL selection and rejection tests
 are still required. A source or runtime provider mismatch is a hard error.
+
+## Layered-native guard profile
+
+The separate `cb1-d3d11-layered` pin keeps a real demux layer group native
+unless the independently admitted CB1 SDR route is explicitly selected.
+Track-level layer provenance remains authoritative even when the first BL
+frame has no Dolby configuration or RPU and after seeking. The standalone
+Lua preserves the requested setting, publishes actual native fallback,
+and does not prearm managed HDR10 passthrough for a layered group; the
+engine also independently rejects managed HDR210 output for that group.
+Next ordinary HDR10 and explicit non-layered P5 retain their normal paths.
+Use the same build sequence and matching external lock, not an old SDK
+with a changed manifest. Verify the actual staged engine with
+`check-dv-windows.py --profile cb1-d3d11-layered`. The source-policy mock
+can be independently repeated with `test_layered_dv_policy.py --lua
+<lua-5.2-exe> --work-dir <approved-existing-dir> --mpv-script
+<actual-mpv-hdr210.lua> --mpv-menu <actual-menu.json>`.
+This profile's preflight does not replace real playback validation.

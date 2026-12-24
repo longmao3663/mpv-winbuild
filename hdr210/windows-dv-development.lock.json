@@ -72,6 +72,17 @@
         "tv_led": false
       },
       "scope": "CB1 default staged SDR on Windows D3D11, software decode, 80 nit BT.709 gamma 2.2; not Master Reference, HDR10, or TV-led"
+    },
+    "cb1-d3d11-layered": {
+      "mpv": "a424596007476396790d057cbcd521b1b8659014",
+      "cb1_source_commit": "82928e34f3af74bcb46b4f0b35d45fb3c4c5c7c5",
+      "features": {
+        "native_d3d11": true,
+        "native_vulkan": true,
+        "cb1_reference": true,
+        "tv_led": false
+      },
+      "scope": "Windows D3D11 CB1 default staged SDR plus native-only layered Dolby Vision provenance guard; preflight does not prove real physical HDR or complete DV processing"
     }
   },
   "not_implied_by_preflight": [
