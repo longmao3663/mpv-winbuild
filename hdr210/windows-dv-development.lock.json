@@ -10,7 +10,8 @@
     "lua": {
       "version": "5.2.4",
       "sha256": "b9e2e4aad6789b3b63a056d442f7b39f0ecfca3ae0f1fc0ae4e9614401b69f4b"
-    }
+    },
+    "cb1": "82928e34f3af74bcb46b4f0b35d45fb3c4c5c7c5"
   },
   "toolchain": {
     "compiler": "MSYS2 UCRT GCC 16.2.0",
@@ -30,8 +31,12 @@
     "libplacebo_version": "7.420.0",
     "libplacebo_dll": "libplacebo-420.dll",
     "markers": {
-      "avutil-61.dll": {"av_dovi_cb1_metadata_abi": "0x01744c5054302020"},
-      "avcodec-63.dll": {"avcodec_dovi_cb1_metadata_abi": "0x01744c5054302020"},
+      "avutil-61.dll": {
+        "av_dovi_cb1_metadata_abi": "0x01744c5054302020"
+      },
+      "avcodec-63.dll": {
+        "avcodec_dovi_cb1_metadata_abi": "0x01744c5054302020"
+      },
       "libplacebo-420.dll": {
         "pl_cb1_curve_abi": "0x110160",
         "pl_cb1_processing_abi": "0xa1360",
@@ -40,7 +45,9 @@
         "pl_cb1_dovi_reference_abi": "0x213a8",
         "pl_cb1_fel_filter_abi": "0x2"
       },
-      "libmadvr.dll": {"hdr210_gpu_cb1_libplacebo_abi": "0x000001600a9400c8"}
+      "libmadvr.dll": {
+        "hdr210_gpu_cb1_libplacebo_abi": "0x000001600a9400c8"
+      }
     },
     "dovi_split": true,
     "external_hdr210_sdk": "caller-supplied authorized SDK built against exact libplacebo layout; require external engine lock and runtime marker"
@@ -48,8 +55,30 @@
   "profiles": {
     "native": {
       "mpv": "6702236f7ec7521da9a26758436da8d50bf91f37",
-      "features": {"native_d3d11": true, "native_vulkan": true, "cb1_reference": false, "tv_led": false}
+      "features": {
+        "native_d3d11": true,
+        "native_vulkan": true,
+        "cb1_reference": false,
+        "tv_led": false
+      }
+    },
+    "cb1-d3d11-sdr": {
+      "mpv": "d9d546f5291594fe4999d96b229be63740f16d97",
+      "cb1_source_commit": "82928e34f3af74bcb46b4f0b35d45fb3c4c5c7c5",
+      "features": {
+        "native_d3d11": true,
+        "native_vulkan": true,
+        "cb1_reference": true,
+        "tv_led": false
+      },
+      "scope": "CB1 default staged SDR on Windows D3D11, software decode, 80 nit BT.709 gamma 2.2; not Master Reference, HDR10, or TV-led"
     }
   },
-  "not_implied_by_preflight": ["CB1 rendering fidelity", "physical HDR", "TV-led", "realtime 4K", "redistribution authorization"]
+  "not_implied_by_preflight": [
+    "CB1 rendering fidelity",
+    "physical HDR",
+    "TV-led",
+    "realtime 4K",
+    "redistribution authorization"
+  ]
 }

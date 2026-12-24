@@ -104,3 +104,40 @@ load.
 This is a verified **manual build sequence and automated SDK preflight**,
 not a tested end-to-end one-command Windows builder yet; the existing
 `windows_sdk_420.py` stock profile deliberately remains unchanged.
+
+## Separate CB1 staged SDR candidate
+
+The Windows adapter is not the Linux GLES Master Reference path. It
+reuses the CB1 original *default staged SDR* reconstruction and resolve
+on the D3D11 device, including actual FEL when correctly paired. The
+option is named `cb1-reference` for host compatibility; it must not be
+advertised as full Master Reference, Expert HDR10, Dolby-certified, or
+TV-led output. The validated scope is software decode, 80-nit BT.709
+gamma 2.2, the admitted 8-bit SDR output, full-raster matching aspect
+ratio, no interpolation/ICC/LUT/overlays, and no simultaneous MADVR.
+Missing required FEL is rejected, not silently downgraded.
+
+Use the same runtime and tools described above. In the exact CB1 checkout
+use the separate build (no GLES/VA/DRM):
+```text
+cmake -S <cb1-src>/adapters/windows-sdr -B <cb1-build> -G Ninja -DCMAKE_C_COMPILER=<ucrt-gcc> -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=<cb1-prefix>
+cmake --build <cb1-build>
+cmake --install <cb1-build> --prefix <cb1-prefix>
+```
+Add the installed CB1 static library pkg-config directory ahead of
+unrelated providers. Re-run the native mpv configuration using the
+CB1-profile exact mpv source, adding `-Dcb1-d3d11-adapter=enabled`
+(keep `-Dcb1-adapter=disabled -Dcb1-native-stack=enabled`). The installed
+CB1 static archive and license notices must match the selected source pin;
+the manifest records their actual source revision and archive SHA-256.
+Stage to a **different** SDK and standalone directory; never overwrite
+the native development package.
+
+When the matching app lock has enabled the CB1 staged SDR feature and
+records the exact CB1 source revision, check the candidate:
+```text
+python -B hdr210/check-dv-windows.py --profile cb1-d3d11-sdr --sdk <cb1-sdk-dir> --engine-lock <cb1-engine-lock.json>
+```
+This proves the new option can be selected and restored to `off`, but the
+separate actual D3D11 present/seek, MEL/FEL selection and rejection tests
+are still required. A source or runtime provider mismatch is a hard error.
