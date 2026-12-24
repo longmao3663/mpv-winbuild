@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "status": "development-validation",
+  "base": {
+    "mpv": {
+      "repository": "https://github.com/longmao3663/mpv",
+      "branch": "br_dev_dv",
+      "revision": "24701bc7379225292214d7843798cf9337062faf"
+    },
+    "ffmpeg": {
+      "repository": "https://github.com/longmao3663/FFmpeg",
+      "branch": "br_dev_dv",
+      "revision": "2e805fa820716a8576a967d7dd919cbc56bd5345"
+    },
+    "libplacebo": {
+      "repository": "https://github.com/longmao3663/libplacebo",
+      "branch": "br_dev_dv",
+      "revision": "aaafef9d3f42daadb89511a04a83f6355443abae"
+    }
+  },
+  "linux": {
+    "mpv_client_api": "2.7",
+    "ffmpeg_sonames": [
+      "libavcodec.so.63",
+      "libavformat.so.63",
+      "libavutil.so.61"
+    ],
+    "libplacebo_version": "7.420.0",
+    "libplacebo_soname": "libplacebo.so.420",
+    "required_ffmpeg_bsf": "dovi_split",
+    "external_hdr210_sdk": {
+      "soname": "libmadvr.so",
+      "required_libplacebo_soname": "libplacebo.so.420"
+    }
+  },
+  "capabilities_not_implied_by_preflight": [
+    "CB1 Reference rendering",
+    "Dolby Vision TV-led",
+    "physical HDR output",
+    "realtime 4K"
+  ],
+  "candidate_mpv": "7222d0e8326ef2e7c1b62570d7e9643f0c162294",
+  "libplacebo_submodules": {
+    "3rdparty/Vulkan-Headers": "74d8a6cb930c68ef617b202c3ff3c59d919e086b",
+    "3rdparty/fast_float": "97b54ca9e75f5303507699d27c6b4f4efe4641a1",
+    "3rdparty/glad": "73db193f853e2ee079bf3ca8a64aa2eaf6459043",
+    "3rdparty/jinja": "15206881c006c79667fe5154fe80c01c65410679",
+    "3rdparty/markupsafe": "297fc8e356e6836a62087949245d09a28e9f1b13"
+  },
+  "fixtures": {
+    "repository": "https://github.com/longmao3663/dovi_tool",
+    "revision": "41dae646193c12de152333ff5dbc33579cb9ef4a",
+    "content": "only public RPU test metadata; generate all video pictures locally"
+  },
+  "civetweb": "d7ba35bbb649209c66e582d5a0244ba988a15159",
+  "candidate_ffmpeg": "dc831fdafcd3e3d033f2083c4465256a1f16cfc9"
+}

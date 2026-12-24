@@ -1,0 +1,63 @@
+{
+  "schema": 1,
+  "status": "experimental-development-validation",
+  "platform": "Linux x86_64",
+  "source": {
+    "ffmpeg": {
+      "repository": "https://github.com/longmao3663/FFmpeg",
+      "branch": "br_dev_dv",
+      "revision": "b584bb5958f42f79ba1bd1f893bae645bd6e91c0",
+      "path": "ports/ffmpeg-cb1",
+      "tree": "da11342f66085250c541470c1548b759eba0546a"
+    },
+    "libplacebo": {
+      "repository": "https://github.com/longmao3663/libplacebo",
+      "branch": "br_dev_dv",
+      "revision": "dc5d2f9f9d6545881e1bb16f915c92c1eb04ca81",
+      "path": "ports/libplacebo-cb1",
+      "tree": "24a65bf2f97f00973a8ea67ae86d902c71656036"
+    },
+    "cb1": {
+      "repository": "https://github.com/longmao3663/CB1",
+      "branch": "br_dev_dv",
+      "revision": "c3f9c89859b31f1048eded7e5f8fb3755eeee3c4",
+      "path": "src/cb1",
+      "tree": "995b9b8148df5ac7bba41a813807d1e6a98b802a"
+    },
+    "mpv": {
+      "repository": "https://github.com/longmao3663/mpv",
+      "branch": "br_dev_dv",
+      "revision": "75b43ea6154ed680b61c723881852f4d10f4adf9",
+      "path": "ports/mpv-cb1",
+      "tree": "b74f3072a8a70958bb863384dae4187bb3b88814"
+    }
+  },
+  "libplacebo_submodules": {
+    "3rdparty/Vulkan-Headers": "74d8a6cb930c68ef617b202c3ff3c59d919e086b",
+    "3rdparty/fast_float": "97b54ca9e75f5303507699d27c6b4f4efe4641a1",
+    "3rdparty/glad": "73db193f853e2ee079bf3ca8a64aa2eaf6459043",
+    "3rdparty/jinja": "15206881c006c79667fe5154fe80c01c65410679",
+    "3rdparty/markupsafe": "297fc8e356e6836a62087949245d09a28e9f1b13",
+    "demos/3rdparty/nuklear": "242f35efa067a46c595645eeda7b1771ea1f83b1"
+  },
+  "runtime": {
+    "ffmpeg_sonames": [
+      "libavcodec.so.63",
+      "libavformat.so.63",
+      "libavutil.so.61"
+    ],
+    "libplacebo_soname": "libplacebo.so.420",
+    "ffmpeg_metadata_abi": "0x01744c5054302020",
+    "libplacebo_cb1_abis": {
+      "pl_cb1_curve_abi": "0x110160",
+      "pl_cb1_processing_abi": "0xa1360",
+      "pl_cb1_chroma_filter_abi": "0x1",
+      "pl_cb1_expert_tone_abi": "0x50170",
+      "pl_cb1_dovi_reference_abi": "0x213a8",
+      "pl_cb1_fel_filter_abi": "0x2"
+    },
+    "hdr210_cb1_libplacebo_abi": "0x000001600a9400c8",
+    "hdr210": "authorized external SDK rebuilt with the exact locked CB1-modified libplacebo; no private sources or binaries included",
+    "cb1_default": "off"
+  }
+}
