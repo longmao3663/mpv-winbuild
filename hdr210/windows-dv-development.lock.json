@@ -1,0 +1,55 @@
+{
+  "schema": 1,
+  "status": "experimental-development-validation",
+  "platform": "windows-x86_64-ucrt",
+  "source": {
+    "mpv_native": "6702236f7ec7521da9a26758436da8d50bf91f37",
+    "ffmpeg": "b584bb5958f42f79ba1bd1f893bae645bd6e91c0",
+    "libplacebo": "dc5d2f9f9d6545881e1bb16f915c92c1eb04ca81",
+    "civetweb": "d7ba35bbb649209c66e582d5a0244ba988a15159",
+    "lua": {
+      "version": "5.2.4",
+      "sha256": "b9e2e4aad6789b3b63a056d442f7b39f0ecfca3ae0f1fc0ae4e9614401b69f4b"
+    }
+  },
+  "toolchain": {
+    "compiler": "MSYS2 UCRT GCC 16.2.0",
+    "meson_test_env": "1.12.1",
+    "dxc": "1.10.2611.19",
+    "dxc_archive_sha256": "c3a3a2ae487b80907671eb2b141749a875fe316f50de228d1bf20eb96374f113"
+  },
+  "runtime": {
+    "client_api": "2.7",
+    "ffmpeg_release": "9.1.git",
+    "ffmpeg_versions": {
+      "libavcodec": "63.36.102",
+      "libavutil": "61.22.101",
+      "libavformat": "63.24.100",
+      "libavfilter": "12.13.100"
+    },
+    "libplacebo_version": "7.420.0",
+    "libplacebo_dll": "libplacebo-420.dll",
+    "markers": {
+      "avutil-61.dll": {"av_dovi_cb1_metadata_abi": "0x01744c5054302020"},
+      "avcodec-63.dll": {"avcodec_dovi_cb1_metadata_abi": "0x01744c5054302020"},
+      "libplacebo-420.dll": {
+        "pl_cb1_curve_abi": "0x110160",
+        "pl_cb1_processing_abi": "0xa1360",
+        "pl_cb1_chroma_filter_abi": "0x1",
+        "pl_cb1_expert_tone_abi": "0x50170",
+        "pl_cb1_dovi_reference_abi": "0x213a8",
+        "pl_cb1_fel_filter_abi": "0x2"
+      },
+      "libmadvr.dll": {"hdr210_gpu_cb1_libplacebo_abi": "0x000001600a9400c8"}
+    },
+    "dovi_split": true,
+    "external_hdr210_sdk": "caller-supplied authorized SDK built against exact libplacebo layout; require external engine lock and runtime marker"
+  },
+  "profiles": {
+    "native": {
+      "mpv": "6702236f7ec7521da9a26758436da8d50bf91f37",
+      "features": {"native_d3d11": true, "native_vulkan": true, "cb1_reference": false, "tv_led": false}
+    }
+  },
+  "not_implied_by_preflight": ["CB1 rendering fidelity", "physical HDR", "TV-led", "realtime 4K", "redistribution authorization"]
+}
