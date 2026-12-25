@@ -20,16 +20,16 @@
     "cb1": {
       "repository": "https://github.com/longmao3663/CB1",
       "branch": "br_dev_dv",
-      "revision": "c3f9c89859b31f1048eded7e5f8fb3755eeee3c4",
+      "revision": "82928e34f3af74bcb46b4f0b35d45fb3c4c5c7c5",
       "path": "src/cb1",
-      "tree": "995b9b8148df5ac7bba41a813807d1e6a98b802a"
+      "tree": "899e622d0541dfe7ab4b88d423aa866344b1253d"
     },
     "mpv": {
       "repository": "https://github.com/longmao3663/mpv",
       "branch": "br_dev_dv",
-      "revision": "75b43ea6154ed680b61c723881852f4d10f4adf9",
+      "revision": "a424596007476396790d057cbcd521b1b8659014",
       "path": "ports/mpv-cb1",
-      "tree": "b74f3072a8a70958bb863384dae4187bb3b88814"
+      "tree": "685f2a2b02c439173b7a271a4eab68d310d36c20"
     }
   },
   "libplacebo_submodules": {
@@ -44,7 +44,11 @@
     "ffmpeg_sonames": [
       "libavcodec.so.63",
       "libavformat.so.63",
-      "libavutil.so.61"
+      "libavutil.so.61",
+      "libavdevice.so.63",
+      "libavfilter.so.12",
+      "libswscale.so.10",
+      "libswresample.so.7"
     ],
     "libplacebo_soname": "libplacebo.so.420",
     "ffmpeg_metadata_abi": "0x01744c5054302020",
@@ -59,5 +63,19 @@
     "hdr210_cb1_libplacebo_abi": "0x000001600a9400c8",
     "hdr210": "authorized external SDK rebuilt with the exact locked CB1-modified libplacebo; no private sources or binaries included",
     "cb1_default": "off"
+  },
+  "integration": {
+    "profile": "linux-x86_64-cb1-dv-qa",
+    "codec_profile": "qa",
+    "client_api": "2.7",
+    "libplacebo_version": "7.420.0",
+    "ffmpeg_profile_sha256": "c912fdbf33300934ff7d93960530f8835aec218dae538a762869476f5452a4e1",
+    "civetweb": "d7ba35bbb649209c66e582d5a0244ba988a15159",
+    "asset_sha256": {
+      "menu.json": "cd191cbcb8a2583927cc498fdd83f85cb21637723387226538241cbf555ae5fe",
+      "hdr210.lua": "5d40f3a190f058d325d74e6d57558a1a74922d517d72c803cc85b2637496cfef",
+      "hdr210_profiles.lua": "0ba565874ed0bb3b8f885be3d1f3091a75ac6823b2f1099516dd0bd0a50bdb04",
+      "hdr210_remote.lua": "0dabf98d6edd0f12783e2c75dcfd28dc79d7a3978fb0f0f46abb094efb822cfd"
+    }
   }
 }

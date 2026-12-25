@@ -154,3 +154,20 @@ disc dual-track/hardware FEL playback, 4K real-time throughput, and complete
 OSD/GUI/IPC/lifecycle qualification remain separate acceptance gates.
 
 No release or remote publication is performed by these builders.
+
+### Pinned Linux development integration
+
+`cb1-development.lock.json` is the public build contract for the current
+Linux DV integration, including exact public commits and trees, submodule
+commits, QA FFmpeg options digest, API/ABI and portable asset hashes. The
+application vendors this file verbatim and locks the separately authorized
+HDR210 source privately; do not add private source identifiers or SDK payloads
+to this public repository.
+
+With the approved root and dependency environment from the preceding
+instructions, use `build-cb1-linux.py --stage mpv` for the standalone worker
+and `--stage embedded` for the separate no-cplayer/no-Lua libmpv SDK. Both
+use the same pinned dependency prefixes. The application owns staging,
+separate runtime integrity checks, and experimental portable packaging.
+This is still a **QA codec profile**; preflight is not authorization to
+publish binaries or evidence for physical HDR/TV-led/real-time 4K.

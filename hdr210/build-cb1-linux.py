@@ -3,6 +3,7 @@
 """Build the separate experimental CB1/native/HDR210 Linux stack in an approved root."""
 import argparse
 import importlib.util
+import hashlib
 import sys
 sys.dont_write_bytecode = True
 import json
@@ -12,6 +13,7 @@ import subprocess
 
 HERE=Path(__file__).resolve().parent
 LOCK=json.loads((HERE/"cb1-development.lock.json").read_text())
+INTEGRATION=LOCK["integration"]
 spec=importlib.util.spec_from_file_location("native_build",HERE/"build-dv-linux.py")
 native=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(native)
@@ -36,7 +38,7 @@ def check_source(root):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--root",type=Path,required=True,help="existing approved root with distinct CB1 checkouts")
-    p.add_argument("--stage",choices=("deps","core","mpv","preflight"),required=True)
+    p.add_argument("--stage",choices=("deps","core","mpv","embedded","preflight"),required=True)
     p.add_argument("--jobs",type=int,default=2)
     p.add_argument("--profile",choices=("qa","full"),default="qa")
     p.add_argument("--vulkan-sdk",type=Path)
@@ -49,6 +51,8 @@ def main():
     if a.jobs<1:p.error("jobs must be positive")
     root=a.root.resolve(strict=True)
     src=check_source(root)
+    if hashlib.sha256((HERE/"dv-qa/ffmpeg-profile.json").read_bytes()).hexdigest()!=INTEGRATION["ffmpeg_profile_sha256"]:
+        raise RuntimeError("QA FFmpeg build options do not match locked profile")
     ports=root/"ports";build=ports/"builds";deps=ports/"deps"
     ff=deps/"ffmpeg";lp=ports/"deps-libplacebo-cb1";core=deps/"cb1";mpv=deps/"mpv-cb1"
     for path in (build,deps):path.mkdir(exist_ok=True)
@@ -104,9 +108,10 @@ def main():
     check=["python3","-B",HERE/"check-cb1-linux.py","--ffmpeg-lib",ff/"lib",
            "--placebo-lib",lp/"lib","--hdr210-lib",hdr/"lib","--ffmpeg",ff/"bin/ffmpeg"]
     run(*check,"--deps-only",env=env)
-    if a.stage=="mpv":
+    if a.stage in ("mpv","embedded"):
+        embedded=a.stage=="embedded"
         civet=src["mpv"]/"subprojects/cinema-civetweb"
-        native.verify_git(civet,native.LOCK["civetweb"])
+        native.verify_git(civet,INTEGRATION["civetweb"])
         if (civet/"meson.build").read_bytes()!=(src["mpv"]/"subprojects/packagefiles/cinema-civetweb/meson.build").read_bytes():
             raise RuntimeError("CivetWeb wrapper mismatch")
         opts=["-Dcb1-adapter=enabled","-Dgpl=true","-Ddefault_library=shared",
@@ -114,9 +119,16 @@ def main():
               "-Ddrm=enabled","-Dvaapi=enabled","-Dvaapi-drm=enabled","-Dvaapi-wayland=disabled",
               "-Dgl=enabled","-Dgl-x11=disabled","-Dplain-gl=enabled","-Dvdpau=disabled","-Duchardet=disabled",
               "-Dlibbluray=enabled","-Dalsa=enabled","-Dpulse=enabled","-Ddvdnav=disabled","-Ddvda=disabled",
-              "-Dlibmpv=true","-Dcplayer=true","-Dlua=luajit","-Dlcms2=enabled","-Dlibavdevice=enabled",
-              "-Dmanpage-build=disabled","-Dhtml-build=disabled","-Dpdf-build=disabled","-Dtests=true"]
+              "-Dlibmpv=true",f"-Dcplayer={str(not embedded).lower()}",
+              "-Dlua=disabled" if embedded else "-Dlua=luajit",
+              "-Dlcms2=enabled","-Dlibavdevice=enabled",
+              "-Dmanpage-build=disabled","-Dhtml-build=disabled","-Dpdf-build=disabled",
+              f"-Dtests={str(not embedded).lower()}"]
         if a.rpath_link:opts.append(f"-Dc_link_args=-Wl,-rpath-link,{linkdir}")
+        if embedded:
+            native.meson_build(src["mpv"],root/"yu-sdk-embedded-build",
+                               root/"yu-sdk-embedded",opts,env,a.jobs)
+            return
         native.meson_build(src["mpv"],build/"mpv-cb1",mpv,opts,env,a.jobs)
     run(*check,"--mpv",build/"mpv-cb1/mpv","--libmpv",build/"mpv-cb1/libmpv.so.2.7.0",env=env)
 if __name__=="__main__":
