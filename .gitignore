@@ -1,3 +1,15 @@
 /.cache/
 /out/
 __pycache__/
+
+# Local-only TV-led QA evidence, media, and per-machine manifests.
+tvled-local-offscreen-pins.inc
+tvled-offscreen-sdk/
+tvled-*.log
+*tvled*.exe
+*tvled*.obj
+*tvled*approved*.v1
+*tvled*one-shot*.v1
+cb1-p7fel.mp4
+libplacebo-tvled-candidate.dll
+libplacebo-tvled-candidate.dll.a
