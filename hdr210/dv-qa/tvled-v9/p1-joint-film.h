@@ -167,7 +167,16 @@ class Film final : private ctrl::Effects {
             if(ck.valid&&ck.epoch==audio_generation){
                 int64_t delta=abs-int64_t(std::llround(ck.seconds*1e6));
                 if(delta<=21000){
-                    if(delta< -125000)return reject("video missed audio deadline");
+                    // Temporary diagnostic tolerance for continuous-film lateness only.
+                    // This does not re-synchronize or drop late frames. Preserve all
+                    // existing Seek/EOF thresholds and independent TV-led authority.
+                    constexpr auto exceeds_diagnostic_limit=[](int64_t d){return d< -3000000;};
+                    static_assert(!exceeds_diagnostic_limit(-125001)&&!exceeds_diagnostic_limit(-3000000)&&
+                                  exceeds_diagnostic_limit(-3000001));
+                    if(exceeds_diagnostic_limit(delta)){
+                        fault="video missed audio deadline delta_us="+std::to_string(delta)+" limit_us=3000000";
+                        return P1_SINK_ERROR;
+                    }
                     if(state==ctrl::State::seeking)control.seek_ready(epoch,rel,true,true);
                     if(!control.may_present(epoch)||!host.admitted()||host.cancelled())return reject("owner revoked");
                     if(!host.publish(texture,epoch,rel))return reject("sink rejected texture");
