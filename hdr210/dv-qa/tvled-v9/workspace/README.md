@@ -11,3 +11,8 @@
 在已配置工作区中用上一级的 `p1-disc-replay-test.ps1` 编译独立离屏程序，再从工作区根目录执行 `& .\qa\v9-core15\master\p1-disc-replay-test.exe 'E:\' auto controls`。该程序使用空音频输出，不切换 HDMI。
 
 长片暂停后定位到片中可能触发 video missed audio deadline。仍需实测整片播放和实体设备恢复。
+
+
+## Vendored Kodi TV-led source
+
+The current V9 build reads the minimal frozen Kodi TV-led source from mpv-layered-guard/third_party/kodi-tvled (mpv V9 commit fef1d5d). No separate Kodi checkout is required. The source manifest pins each original Git blob and SHA-256; build-kodi-pattern.ps1 compiles an independent disarmed pattern and does not replace the signed runtime input. Historical exact build locks are retained as historical evidence, not rewritten for later commits. This is a source-only snapshot, not a new physical HDMI validation.

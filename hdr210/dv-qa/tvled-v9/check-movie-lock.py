@@ -26,5 +26,5 @@ for item in lock['inputs']:
     if hashlib.sha256(data).hexdigest()!=item['sha256']:sys.exit(f'source/dependency drift: {p}')
 # Verify full frozen reference, not just its git name. Build repeats the check.
 subprocess.run([sys.executable,'-B',str(here.parent/'v9-freeze-reference.py'),
-                str(root/'kodi-tvled')],check=True)
+                str(root/'mpv-layered-guard'/'third_party'/'kodi-tvled')],check=True)
 print('PASS V9 movie QA provenance; pinned inputs',len(lock['inputs']))

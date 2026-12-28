@@ -5,7 +5,7 @@ param()
 $ErrorActionPreference='Stop'
 $r=(Resolve-Path "$PSScriptRoot/../../../..").Path
 $q=(Resolve-Path "$r/qa/v9-core15").Path
-$k=(Resolve-Path "$r/kodi-tvled/kodi-tvled-0.1").Path
+$k=(Resolve-Path "$r/mpv-layered-guard/third_party/kodi-tvled").Path
 $src="$k/upstream"; $dolby="$src/xbmc/cores/VideoPlayer/VideoRenderers/windows/dolby"
 $pf=[Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
 $vswhere=Join-Path $pf 'Microsoft Visual Studio/Installer/vswhere.exe'

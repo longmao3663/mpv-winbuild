@@ -2,7 +2,7 @@
 param([ValidateSet('yu-tvled-v9','yu-tvled-v9-movie-qa','yu-tvled-v9-retained-qa','yu-tvled-v9-candidate-check','yu-tvled-v9-stream-check','yu-tvled-v9-stream15-check')][string]$OutputName='yu-tvled-v9')
 $ErrorActionPreference='Stop'
 $r=(Resolve-Path "$PSScriptRoot/../../../..").Path
-$k="$r/kodi-tvled"
+$k="$r/mpv-layered-guard/third_party/kodi-tvled"
 python -B "$PSScriptRoot/../v9-freeze-reference.py" $k
 if($LASTEXITCODE){throw "Kodi pin"}
 $long=$OutputName -eq 'yu-tvled-v9-stream15-check'
@@ -33,8 +33,8 @@ try {
 $save=$env:TEMP,$env:TMP; $env:TEMP=$q;$env:TMP=$q
   $env:PATH="$kit/bin/$ver/x64;$env:PATH"
   $hostDir="$k/sample-kodi-hdr42212"
-  $src="$k/kodi-tvled-0.1/upstream"
-  $carrier="$k/kodi-tvled-0.1/carrier"
+  $src="$k/upstream"
+  $carrier="$k/carrier"
   $dolby="$src/xbmc/cores/VideoPlayer/VideoRenderers/windows/dolby"
   $ff="$r/deps/ucrt64"
   $nv="$r/qa/nvapi-official"

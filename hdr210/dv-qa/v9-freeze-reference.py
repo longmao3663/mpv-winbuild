@@ -1,61 +1,44 @@
-"""Verify the pinned read-only Kodi checkout. Optionally export a new offline build tree."""
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Verify the byte-exact minimal Kodi source vendor inside mpv; no old checkout or export."""
 import argparse
-import csv
 import hashlib
+import json
 from pathlib import Path
-import subprocess
 
-PIN = "f7ea38387c3958a4a9938b163d6b3074ba0ade60"
-UPSTREAM = "kodi-tvled-0.1/upstream/"
+REFERENCE = 'f7ea38387c3958a4a9938b163d6b3074ba0ade60'
+UPSTREAM = 'aced1f308b000d6d614442b103107ee533aa7fad'
+MANIFEST_SHA256 = '63cb07fa291f6484165a0e51762cb22bb202bca09a9be0cf42bd7ad8d6d65052'
 
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("checkout", type=Path)
-    parser.add_argument("--export", type=Path)
+    parser.add_argument('vendor', type=Path)
     args = parser.parse_args()
-    root = args.checkout.resolve(strict=True)
+    root = args.vendor.resolve(strict=True)
+    raw = (root/'VENDOR-MANIFEST.json').read_bytes()
+    if sha(raw) != MANIFEST_SHA256:
+        raise SystemExit('Unexpected vendor manifest')
+    manifest = json.loads(raw)
+    if manifest['schema'] != 1 or manifest['reference_commit'] != REFERENCE or manifest['upstream_commit'] != UPSTREAM:
+        raise SystemExit('Unexpected Kodi revision')
+    expected = {'README.md', '.gitattributes', 'VENDOR-MANIFEST.json'}
+    for row in manifest['files']:
+        name = row['path']
+        path = root/name
+        resolved = path.resolve(strict=True)
+        if name in expected or not resolved.is_relative_to(root) or not path.is_file():
+            raise SystemExit('Invalid vendor entry '+name)
+        raw = path.read_bytes()
+        blob = hashlib.sha1(b'blob '+str(len(raw)).encode()+bytes([0])+raw).hexdigest()
+        if len(raw) != row['bytes'] or sha(raw) != row['sha256'] or blob != row['git_blob_sha1']:
+            raise SystemExit('Kodi source byte mismatch '+name)
+        expected.add(name)
+    actual = {p.relative_to(root).as_posix() for p in root.rglob('*') if p.is_file()}
+    if actual != expected:
+        raise SystemExit('Unlisted/missing vendor files: '+str(sorted(actual ^ expected)))
+    print(REFERENCE, 'vendored', len(manifest['files']), 'original source/notice files verified')
 
-    def git(*command):
-        return subprocess.check_output(["git", "-c", "safe.directory=" + root.as_posix(),
-                                        "-C", str(root), *command])
-
-    if git("rev-parse", "HEAD").decode().strip() != PIN:
-        raise SystemExit("Unexpected Kodi revision")
-    if args.export and args.export.resolve().is_relative_to(root):
-        raise SystemExit("Cannot export into frozen checkout")
-    files = {}
-    for record in git("ls-tree", "-rz", PIN).split(b"\0"):
-        if not record:
-            continue
-        meta, path = record.split(b"\t", 1)
-        mode, kind, blob = meta.split()
-        name = path.decode()
-        file = root / name
-        if kind != b"blob" or mode not in (b"100644", b"100755") or not file.resolve().is_relative_to(root):
-            raise SystemExit("Unexpected tree entry " + name)
-        data = file.read_bytes()
-        if hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest() != blob.decode():
-            raise SystemExit("Checkout byte mismatch " + name)
-        files[name] = data
-    seen = set()
-    rows = csv.DictReader(files[UPSTREAM + "MANIFEST.tsv"].decode().splitlines(), delimiter="\t")
-    for row in rows:
-        name = UPSTREAM + row["path"]
-        data = files[name]
-        if len(data) != int(row["bytes"]) or hashlib.sha256(data).hexdigest() != row["sha256"]:
-            raise SystemExit("Upstream mismatch " + name)
-        seen.add(name)
-    if len(seen) != 63:
-        raise SystemExit("Unexpected upstream file count")
-    if args.export:
-        args.export.mkdir(parents=True, exist_ok=False)
-        for name, data in files.items():
-            dst = args.export / name
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            dst.write_bytes(data)
-    print(PIN, "tracked", len(files), "upstream", len(seen))
-
-
-if __name__ == "__main__":
+if __name__ == '__main__':
     main()

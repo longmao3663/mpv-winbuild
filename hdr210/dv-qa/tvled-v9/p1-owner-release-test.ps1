@@ -2,7 +2,7 @@
 $ErrorActionPreference='Stop'
 $r=(Resolve-Path "$PSScriptRoot/../../../..").Path
 $q=(Resolve-Path "$r/qa/v9-core15").Path
-$k=(Resolve-Path "$r/kodi-tvled/kodi-tvled-0.1").Path
+$k=(Resolve-Path "$r/mpv-layered-guard/third_party/kodi-tvled").Path
 $pf=${env:ProgramFiles(x86)};$i=& "$pf/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 $pin=Get-Content -Raw "$PSScriptRoot/stream15-build-lock.json"|ConvertFrom-Json
 $kit="$pf/Windows Kits/10";$vc="$i/VC/Tools/MSVC/$($pin.toolchain.msvc)";$v=$pin.toolchain.windowsSdk
