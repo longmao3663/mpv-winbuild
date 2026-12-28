@@ -93,7 +93,7 @@ for name,h in json.loads(sdk.read_text())["files"].items():
     else: continue
     require(target in files and sha(files[target])==h,"SDK payload mismatch: "+name)
 add("yu-tvled-v9.exe",core)
-ref=root.parent/"kodi-tvled/Kodi-TVled-YU-reference-source"
+ref=root/"kodi-tvled"
 # Frozen reference is a sibling; copy license text into the archive from the tracked original only.
 license_text={name:(ref/name).read_bytes() for name in ("COPYING","NOTICE")}
 readme=b"V9 offline-only QA. TV-led physical output disabled; settings preview and read-only status only. No live V8 or V9 output helper packaged. Kodi reference f7ea3838. No physical HDMI result is claimed.\n"

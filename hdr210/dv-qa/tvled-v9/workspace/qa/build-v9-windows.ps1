@@ -1,7 +1,7 @@
 #requires -Version 7.2
 # Run with pwsh in the provisioned V9 checkout. Requires Flutter SDK cache write access.
 [CmdletBinding()]
-param([switch]$PackageOnly,[switch]$KodiReference)
+param([switch]$PackageOnly,[switch]$KodiReference,[switch]$PublishPackage)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 Push-Location $root
@@ -67,7 +67,8 @@ print(dest, len(files), dest.stat().st_size, hashlib.sha256(dest.read_bytes()).h
         $lock = [IO.File]::Open("$sdk/bin/cache/flutter.bat.lock",'OpenOrCreate','Write','None')
         $lock.Dispose()
         if (Test-Path $manifest) {
-            Save-Release 'qa'
+            & $candidate --p1-release-verify
+            if ($LASTEXITCODE) { throw 'Previous release verification failed; do not overwrite.' }
             $id = (Get-Content $manifest)[1].Substring(7,16)
             $names = 'p1-release-cohort.manifest','p1-release-cohort.sig','p1-release-staging.manifest',
                      'p1-release-staging.sig','p1-signing-fixture.bin','p1-signing-fixture.sig',
@@ -95,8 +96,15 @@ print(dest, len(files), dest.stat().st_size, hashlib.sha256(dest.read_bytes()).h
         $stamp = Get-Date -Format yyyyMMdd-HHmmss
         & $publisher -Cb1Master:(!$KodiReference) *>&1 | Tee-Object -FilePath "$q/p1-publish-$stamp.log"
     }
-    [void][IO.Directory]::CreateDirectory("$root/dist")
-    Save-Release 'dist'
+    if ($PackageOnly -or $PublishPackage) {
+        [void][IO.Directory]::CreateDirectory("$root/dist")
+        Save-Release 'dist'
+    } else {
+        & $candidate --p1-release-verify
+        if ($LASTEXITCODE) { throw 'Local runtime verification failed.' }
+        $app = (Resolve-Path 'FlyNarwhal-dvinfo/build/windows/x64/runner/Release/YUPlayer.exe').Path
+        Write-Output "Development runtime: $app (not packaged)"
+    }
 } finally {
     if ($owned) { $mutex.ReleaseMutex() }
     $mutex.Dispose()

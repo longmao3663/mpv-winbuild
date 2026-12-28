@@ -27,7 +27,7 @@ struct Key {
     bool valid()const noexcept{return run&&nonzero(nonce)&&nonzero(target)&&nonzero(baseline)&&nonzero(approval);}
     bool operator==(const Key&)const=default;
 };
-constexpr uint64_t prepare_ms=12000;
+constexpr uint64_t prepare_ms=15000;
 constexpr uint64_t ttl_ms=3000, min_renew_ms=250, max_sample_age_ms=1000, bootstrap_ms=5000,
                    // STOP only. Allow Kodi's helper wait, timing revert, the
                    // HDR/WCG waits and both readback pairs under ONE deadline.
@@ -114,7 +114,7 @@ class Lease final {
     std::atomic<bool> claimed_{false};
     uint64_t seq_{},last_ms_{},last_commit_{},release_seq_{};
     bool prepare_used_{},journal_ok_{true},stop_recorded_{false},ack_pending_{false},finalize_ready_{false};
-    uint64_t finalize_committed_ms_{};
+    uint64_t finalize_committed_ms_{},startup_until_{};
     uint64_t effective_or_proposed()const noexcept{auto d=acked_until_.load();return d?d:until_.load();}
     static Stop why(uint64_t word)noexcept{return Stop(word&0xff);}
     static uint64_t stop_time(uint64_t word)noexcept{return word>>8;}
@@ -220,7 +220,7 @@ public:
         }
         if(stop_.load())stop_service(now,a);
     }
-    bool renew(uint64_t now,const Renewal& r,const Auth& a,bool prepare=false)noexcept {
+    bool renew(uint64_t now,const Renewal& r,const Auth& a,bool prepare=false,bool hold_startup=false)noexcept {
         poll(now,a);
         if(phase_.load()!=Phase::armed||stop_.load()||ack_pending_)return false;
         // Early poll doesn't consume or extend; no grant from controls.
@@ -228,15 +228,16 @@ public:
         if(!receipts(r,now,seq_+1,until_.load(),a)){
             urgent_stop(Stop::health,now);stop_service(now,a);return false;
         }
-        // One paired baseline grant, before any mutation, covers blocking
-        // driver calls. No renewal on transient GETs. Return to normal TTL
-        // at the very next independently confirmed class.
-        if(prepare){
-            if(prepare_used_||r.owner.observed_state!=b_.key.baseline)return false;
-            prepare_used_=true;
-        }
+        // One paired baseline grant covers the full entry through first
+        // film Present. Subsequent independently verified startup states
+        // renew evidence only, preserving the absolute grant deadline.
+        // No transient or failed receipt can extend it; ordinary film
+        // renewal returns to the existing 3s deadline after first Present.
         const auto old_deadline=until_.load();
-        const auto d=std::min(now+(prepare?prepare_ms:ttl_ms),b_.hard_until);
+        if(prepare){
+            if(hold_startup||prepare_used_||r.owner.observed_state!=b_.key.baseline)return false;
+        }else if(hold_startup&&(!prepare_used_||!startup_until_||startup_until_!=old_deadline))return false;
+        const auto d=hold_startup?startup_until_:std::min(now+(prepare?prepare_ms:ttl_ms),b_.hard_until);
         // Commit before publish. If an urgent STOP races a flush, STOP wins.
         if(!record(Kind::renewed,now,d,r.owner.observed_state,r.observer.observed_state,seq_+1)){
             urgent_stop(Stop::journal,now);stop_service(now,a);return false;
@@ -246,6 +247,7 @@ public:
             urgent_stop(flushed>=old_deadline?Stop::expired:Stop::clock,flushed);stop_service(flushed,a);return false;
         }
         if(stop_.load()){stop_service(flushed,a);return false;}
+        if(prepare){prepare_used_=true;startup_until_=d;}else if(!hold_startup)startup_until_=0;
         ++seq_;last_commit_=last_ms_=flushed;until_.store(d);ack_pending_=true;return !stop_.load();
     }
     // The new deadline is only a proposal until all roles returned a fresh

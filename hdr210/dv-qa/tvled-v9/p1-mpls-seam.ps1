@@ -2,7 +2,7 @@
 param([Parameter(Mandatory)][string]$Disc,[Parameter(Mandatory)][ValidatePattern('^[0-9]{5}$')][string]$Playlist,[switch]$RepeatFixture)
 $ErrorActionPreference='Stop'
 $r=(Resolve-Path "$PSScriptRoot/../../../..").Path;$q=(Resolve-Path "$r/qa/v9-core15").Path
-$t="$r/mpv-layered-guard/test";$k=(Resolve-Path "$r/../kodi-tvled/Kodi-TVled-YU-reference-source/kodi-tvled-0.1").Path
+$t="$r/mpv-layered-guard/test";$k=(Resolve-Path "$r/kodi-tvled/kodi-tvled-0.1").Path
 & "$PSScriptRoot/p1-mpls-test.ps1"
 & "$t/windows-tvled-p1-video-build.ps1"
 $pf=${env:ProgramFiles(x86)};$vs=& "$pf/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath

@@ -83,7 +83,7 @@ inline Outcome supervise(const Scope& q,Outer& outer)noexcept{try{
    result.restored_exact=group.restore(lease);startup_failure(group.startup_stage,group.startup_role);return result;}
  result.original_release=true;result.cycles=1;if(!outer.publish_admission())group.stop(lease,sv::Stop::protocol);std::thread watchdog([&]{group.watch(lease);});
  struct WatchCleanup {native::Group& g;sv::Lease& l;std::thread&t;~WatchCleanup(){g.stop(l,sv::Stop::backend);if(t.joinable())t.join();}} watcher{group,lease,watchdog};
- Settle settle;bool prep_issued=false;auto reason=sv::Stop::expired;const auto marker=run_path/L"p1-owner-entry-1.marker";
+ Settle settle;bool prep_issued=false;char settle_failure[96]{};auto reason=sv::Stop::expired;const auto marker=run_path/L"p1-owner-entry-1.marker";
  while(clock.now_ms()<b->hard_until){
   if(outer.interrupted()||group.cancelled(lease)){reason=outer.interrupted()?sv::Stop::user:sv::Stop::backend;break;}
   const auto due=renewal_due(lease.last_commit_for_transport(),clock.now_ms(),group.current_public_state(lease).lease_until);
@@ -103,12 +103,11 @@ inline Outcome supervise(const Scope& q,Outer& outer)noexcept{try{
   if(!intent){reason=sv::Stop::journal;break;}
   const bool request_prep=*intent&&!*prep&&!prep_issued;
   auto read=p1kodi_get::classify_hdr_origin(&q.key.nonce);
-  auto transient=read.phase==p1kodi_get::Observed::unknown&&*prep?p1kodi_get::known_prepare_only():p1kodi_get::PrepTransient::unknown;
   auto s=group.current_public_state(lease);const auto now=clock.now_ms();
-  const auto action=settle.observe(now,s.lease_until,*prep,s.cancelled||outer.interrupted(),read.phase,transient,*en,prep_issued);
-  if(action==Next::stop){group.startup_stage="settle";reason=sv::Stop::health;break;}
+  const auto action=settle.observe(now,s.lease_until,*prep,s.cancelled||outer.interrupted(),read.phase,read.transient,*en,prep_issued,read.quality);
+  if(action==Next::stop){std::snprintf(settle_failure,sizeof settle_failure,"settle_%s_%s",settle.reason(),read.reason);group.startup_stage=settle_failure;reason=sv::Stop::health;break;}
   if(action==Next::wait_without_renew){Sleep(8);continue;}
-  if(!group.cycle(lease,false,request_prep)){reason=sv::Stop::health;break;}
+  if(!group.cycle(lease,false,request_prep,prep_issued)){reason=sv::Stop::health;break;}
   if(request_prep)prep_issued=true;
   ++result.cycles;
  }

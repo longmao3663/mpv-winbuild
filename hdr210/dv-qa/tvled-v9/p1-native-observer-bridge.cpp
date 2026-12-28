@@ -43,51 +43,42 @@ bool fresh_ready_sdr(Reading&r)noexcept{try{
  r={original->target,og::canonical_state(b->state),begin,now};return true;
  }catch(...){return false;}}
 Observation classify_hdr_origin(const tvled_p1::supervision::Nonce* session)noexcept{try{
- if(!original||!og::admissible_origin(original->state))return {};
- auto begin=GetTickCount64();if(!og::profile_gate(owner_image))return {};
+ auto reject=[](SampleQuality q,const char* why){Observation o;o.quality=q;o.reason=why;return o;};
+ if(!original||!og::admissible_origin(original->state))return reject(SampleQuality::invalid,"origin");
+ auto begin=GetTickCount64();if(!og::profile_gate(owner_image))return reject(SampleQuality::invalid,"profile-before");
  auto a=og::raw_read_only(),b=og::raw_read_only();
- if(!a||!b||a->target!=original->target||b->target!=original->target||
-    !sameComplete(a->state,b->state)||!og::profile_gate(owner_image))return {};
- auto end=GetTickCount64();if(end<begin||end-begin>tvled_p1::supervision::max_sample_age_ms)return {};
- auto phase=Observed::unknown;auto actual=og::classify(b->state,original->state);
+ if(!a||!b)return reject(SampleQuality::unavailable,"get-incomplete");
+ if(a->target!=original->target||b->target!=original->target)return reject(SampleQuality::invalid,"target");
+ if(!sameComplete(a->state,b->state))return reject(SampleQuality::unavailable,"sample-disagrees");
+ if(!og::profile_gate(owner_image))return reject(SampleQuality::invalid,"profile-after");
+ auto end=GetTickCount64();if(end<begin||end-begin>tvled_p1::supervision::max_sample_age_ms)
+    return reject(SampleQuality::unavailable,"sample-age");
+ auto phase=Observed::unknown;auto transient=PrepTransient::unknown;
+ auto actual=og::classify(b->state,original->state);
  if(actual==og::Mode::ordinary&&sameComplete(b->state,original->state)){
    phase=Observed::origin;
    if(session&&!original->state.hdrUser&&readyCarrier(b->state,original->state)){
      auto file=std::filesystem::path(p1trial::approved_root)/(L"p1-hdmi-"+p1trial::nonce_hex(*session))/L"p1-sdr-ready.marker";
      auto flags=GetFileAttributesW(file.c_str());
      if(flags!=INVALID_FILE_ATTRIBUTES){
-       if(flags&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY))return {};
+       if(flags&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY))return reject(SampleQuality::invalid,"ready-marker");
        phase=Observed::ready_sdr;
-     }else if(GetLastError()!=ERROR_FILE_NOT_FOUND)return {};
+     }else if(GetLastError()!=ERROR_FILE_NOT_FOUND)return reject(SampleQuality::invalid,"ready-marker-read");
    }
  }
  else if(original->state.hdrUser&&actual==og::Mode::ordinary&&readyCarrier(b->state,original->state))phase=Observed::ready_sdr;
  else if(actual==og::Mode::carrier)phase=Observed::tagged_carrier;
- if(phase==Observed::unknown)return {};
- auto state=og::canonical_state(b->state);if(!tvled_p1::supervision::nonzero(state))return {};
- return {phase,{original->target,state,begin,end}};
+ else if(fixedLink(b->state).fixed()&&rgb8(b->state)&&b->state.osEncoding==DISPLAYCONFIG_COLOR_ENCODING_RGB&&b->state.osBpc==8){
+   if(og::tagged_sdr_only(b->state,original->state))transient=PrepTransient::tagged_sdr;
+   else if(actual==og::Mode::ordinary&&sameTargetTiming(b->state,original->state)){
+     if(normalHDR(b->state))transient=PrepTransient::hdr_rgb8;
+     else if(normalSDR(b->state)&&b->state.wcgUser&&b->state.wcgSupported&&!b->state.policyLimited)transient=PrepTransient::sdr_wcg;
+   }
+ }
+ if(phase==Observed::unknown&&transient==PrepTransient::unknown)return reject(SampleQuality::invalid,"unexpected-state");
+ auto state=og::canonical_state(b->state);if(!tvled_p1::supervision::nonzero(state))return reject(SampleQuality::invalid,"state-digest");
+ return {phase,{original->target,state,begin,end},transient,SampleQuality::stable,"ok"};
  }catch(...){return {};}}
-// A coordinator may defer a single renewal while upstream executes Kodi's
-// genuine HDR422 -> HDR RGB8 -> SDR RGB8+WCG -> ready SDR sequence. Never
-// issue a grant for either transient. The prior grant/deadline is not extended.
-PrepTransient known_prepare_only(Reading* recovery_sample)noexcept{try{
- if(!original||!og::admissible_origin(original->state))return PrepTransient::unknown;
- const auto begin=GetTickCount64();if(!og::profile_gate(owner_image))return PrepTransient::unknown;
- auto a=og::raw_read_only(),b=og::raw_read_only();
- if(!a||!b||a->target!=original->target||b->target!=a->target||
-    !sameComplete(a->state,b->state)||!og::profile_gate(owner_image)||!fixedLink(b->state).fixed()||
-    !rgb8(b->state)||b->state.osEncoding!=DISPLAYCONFIG_COLOR_ENCODING_RGB||b->state.osBpc!=8)return PrepTransient::unknown;
- const auto now=GetTickCount64();
- if(now<begin||now-begin>tvled_p1::supervision::max_sample_age_ms)return PrepTransient::unknown;
- auto phase=PrepTransient::unknown;
- if(og::tagged_sdr_only(b->state,original->state))phase=PrepTransient::tagged_sdr;
- else if(og::classify(b->state,original->state)!=og::Mode::ordinary||
-         !sameTargetTiming(b->state,original->state))return PrepTransient::unknown;
- else if(normalHDR(b->state))phase=PrepTransient::hdr_rgb8;
- else if(normalSDR(b->state)&&b->state.wcgUser&&b->state.wcgSupported&&!b->state.policyLimited)phase=PrepTransient::sdr_wcg;
- if(recovery_sample&&phase!=PrepTransient::unknown)*recovery_sample={b->target,og::canonical_state(b->state),begin,now};
- return phase;
- }catch(...){return PrepTransient::unknown;}}
 void describe_display()noexcept{
  try{
   DISPLAYCONFIG_PATH_INFO p{};DISPLAYCONFIG_MODE_INFO m{};std::wstring name;

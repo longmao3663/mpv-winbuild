@@ -88,9 +88,9 @@ public:
    const auto settle_until=(std::min)(until,GetTickCount64()+1500);
    p1kodi_get::Observation actual{};
    for(;;){
-     actual=p1kodi_get::classify_hdr_origin();
-     if(actual.phase!=p1kodi_get::Observed::unknown||
-        p1kodi_get::known_prepare_only(&actual.reading)!=p1kodi_get::PrepTransient::unknown)break;
+     actual=p1kodi_get::classify_hdr_origin(&key.nonce);
+     if(actual.quality==p1kodi_get::SampleQuality::stable&&
+        (actual.phase!=p1kodi_get::Observed::unknown||actual.transient!=p1kodi_get::PrepTransient::unknown))break;
      if(GetTickCount64()>=settle_until||WaitForSingleObject(parent,25)!=WAIT_TIMEOUT)return {};
    }
    if(actual.reading.target!=key.target||GetTickCount64()>=until)return {};

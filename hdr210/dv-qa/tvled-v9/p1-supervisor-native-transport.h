@@ -45,19 +45,34 @@ struct SignedSample {
     PhaseFields phase{};
     bool operator==(const SignedSample&)const=default;
 };
+inline constexpr uint64_t playback_tagged_cache_ms=10000;
 struct PhaseProof {
     SignedSample owner{},observer{};
     bool operator==(const PhaseProof&)const=default;
-    bool coherent(const Key& k,uint64_t seq,uint64_t deadline,uint64_t now)const noexcept {
+    private:
+    bool coherent_at(const Key& k,uint64_t seq,uint64_t deadline,uint64_t now,uint64_t max_age)const noexcept {
         const auto& a=owner.receipt;const auto& b=observer.receipt;
         return k.valid()&&owner.phase.valid(k)&&observer.phase==owner.phase&&
                a.key==k&&b.key==k&&a.actor.valid()&&b.actor.valid()&&a.actor.pid!=b.actor.pid&&a.actor.session==b.actor.session&&
                a.role==Role::owner&&b.role==Role::observer&&a.purpose==Purpose::renew&&b.purpose==Purpose::renew&&
                a.seq==seq&&b.seq==seq&&a.ack_until==deadline&&b.ack_until==deadline&&!a.stop_word&&!b.stop_word&&
                a.healthy&&b.healthy&&a.sample_ms&&b.sample_ms&&a.sample_ms<=now&&b.sample_ms<=now&&
-               now-a.sample_ms<=max_sample_age_ms&&now-b.sample_ms<=max_sample_age_ms&&now<deadline&&
+               now-a.sample_ms<=max_age&&now-b.sample_ms<=max_age&&now<deadline&&
                nonzero(a.mac)&&nonzero(b.mac)&&nonzero(a.observed_state)&&a.observed_state==b.observed_state&&
                (owner.phase.phase!=DisplayPhase::origin||a.observed_state==k.baseline);
+    }
+public:
+    // IPC/proposal/commit/RELEASE validation is always one-second fresh.
+    bool coherent(const Key& k,uint64_t seq,uint64_t deadline,uint64_t now)const noexcept {
+        return coherent_at(k,seq,deadline,now,max_sample_age_ms);
+    }
+    // Not for granting authority or entry. The physical owner may read a
+    // cached, previously authenticated tagged pair after its first Present.
+    // Even cached proof must retain all identity, pair and grant checks.
+    bool matches_cached_tagged(uint64_t now,const Digest& target,const Digest& own_state)const noexcept {
+        return owner.phase.phase==DisplayPhase::tagged_live&&owner.phase.epoch==uint64_t(DisplayPhase::tagged_live)&&
+          owner.phase.target==target&&owner.receipt.observed_state==own_state&&
+          coherent_at(owner.receipt.key,owner.receipt.seq,owner.receipt.ack_until,now,playback_tagged_cache_ms);
     }
     bool matches(uint64_t now,DisplayPhase expected,uint64_t epoch,const Digest& target,const Digest& own_state)const noexcept {
         return owner.phase.phase==expected&&owner.phase.epoch==epoch&&owner.phase.target==target&&
@@ -514,7 +529,7 @@ public:
         startup_role=-1;
         return true;
     }
-    bool cycle(Lease& l,bool first,bool prepare=false){
+    bool cycle(Lease& l,bool first,bool prepare=false,bool hold_startup=false){
         if(trial_&&(!trial_->frozen()||trial_fault())){stop(l,Stop::backend);return false;}
         if(!started_||failed_||l.stop_word()||urgent_event_ready(stop_.h)||urgent_event_ready(urgent_.h)){
             stop(l,Stop::user);return false;
@@ -530,8 +545,9 @@ public:
            owner_challenge.receipt.observed_state!=observer_challenge.receipt.observed_state||
            (owner_challenge.phase.phase==DisplayPhase::origin&&owner_challenge.receipt.observed_state!=binding_.key.baseline))return fail(Stop::health);
         startup_stage=first?"arm":"renew";
-        if(prepare&&(first||!trial_||owner_challenge.phase.phase!=DisplayPhase::origin))return fail(Stop::protocol);
-        if(!(first?l.arm(clock_.now_ms(),r,*this):l.renew(clock_.now_ms(),r,*this,prepare)))return fail(Stop::health);
+        if((prepare&&(first||!trial_||owner_challenge.phase.phase!=DisplayPhase::origin))||
+           (hold_startup&&(first||prepare||!trial_)))return fail(Stop::protocol);
+        if(!(first?l.arm(clock_.now_ms(),r,*this):l.renew(clock_.now_ms(),r,*this,prepare,hold_startup)))return fail(Stop::health);
         const auto proposed=l.until_for_transport();
         startup_stage="proposal";
         if(!exchange(Cmd::proposal_ack,seq,proposed,r)||urgent_event_ready(stop_.h)||urgent_event_ready(urgent_.h)||!l.acknowledge_grant(clock_.now_ms(),r,*this))

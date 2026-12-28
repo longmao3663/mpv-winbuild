@@ -10,14 +10,19 @@ bool start(Reading& r)noexcept;
 bool fresh_ordinary(Reading& r)noexcept;
 bool fresh_ready_sdr(Reading& r)noexcept;
 enum class Observed:uint8_t {unknown, origin, ready_sdr, tagged_carrier};
-struct Observation {Observed phase=Observed::unknown;Reading reading{};};
+enum class PrepTransient:uint8_t{unknown,hdr_rgb8,sdr_wcg,tagged_sdr};
+enum class SampleQuality:uint8_t{unavailable,invalid,stable};
+struct Observation {
+    Observed phase=Observed::unknown;Reading reading{};
+    PrepTransient transient=PrepTransient::unknown;
+    SampleQuality quality=SampleQuality::unavailable;
+    const char* reason="no-sample";
+};
 // One in-role double sample, one classification; do not call the three separate
 // phase checks sequentially to manufacture a mixed-time receipt. When an
 // SDR baseline already matches, distinguish preparation by the current nonce.
 // The marker alone cannot satisfy a display sample.
 Observation classify_hdr_origin(const tvled_p1::supervision::Nonce* session=nullptr) noexcept;
-enum class PrepTransient:uint8_t{unknown,hdr_rgb8,sdr_wcg,tagged_sdr};
-PrepTransient known_prepare_only(Reading* recovery_sample=nullptr) noexcept;
 void describe_display() noexcept;
 bool fresh_carrier(Reading& r)noexcept;
 }

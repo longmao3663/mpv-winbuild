@@ -2,7 +2,7 @@
 param([ValidateSet('yu-tvled-v9','yu-tvled-v9-movie-qa','yu-tvled-v9-retained-qa','yu-tvled-v9-candidate-check','yu-tvled-v9-stream-check','yu-tvled-v9-stream15-check')][string]$OutputName='yu-tvled-v9')
 $ErrorActionPreference='Stop'
 $r=(Resolve-Path "$PSScriptRoot/../../../..").Path
-$k='D:/tvled-workspace/kodi-tvled/Kodi-TVled-YU-reference-source'
+$k="$r/kodi-tvled"
 python -B "$PSScriptRoot/../v9-freeze-reference.py" $k
 if($LASTEXITCODE){throw "Kodi pin"}
 $long=$OutputName -eq 'yu-tvled-v9-stream15-check'

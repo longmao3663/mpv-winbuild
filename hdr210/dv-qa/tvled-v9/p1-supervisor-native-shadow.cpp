@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Shared reusable native transport test, real children, injected shadow work.
-#include "p1-supervisor-native-transport.h"
+#include "p1-owner-phase.h"
 #include <thread>
 using namespace tvled_p1::supervision;
 namespace nt=tvled_p1::supervision::native;
@@ -140,6 +140,35 @@ static bool phase_proof_checks(){
     auto wrong=k;wrong.run++;CHECK(!p.coherent(wrong,7,4000,1300)); // session replay
     auto missing=p;missing.observer={};CHECK(!missing.coherent(k,7,4000,1300));
     auto mismatch=p;mismatch.observer.phase.target[0]^=1;CHECK(!mismatch.coherent(k,7,4000,1300));
+    // Production cache reader: 10s ONLY for previously authenticated
+    // tagged playback, never a new proof, startup or longer lease.
+    auto live=p;const auto mapped=tag(45);
+    live.owner.phase=live.observer.phase={nt::DisplayPhase::tagged_live,k.target,3};
+    live.owner.receipt.observed_state=live.observer.receipt.observed_state=mapped;
+    live.owner.receipt.ack_until=live.observer.receipt.ack_until=15000;
+    CHECK(nt::seal_receipt(live.owner,key1,nt::Cmd::proposal_ack));CHECK(nt::seal_receipt(live.observer,key2,nt::Cmd::commit));
+    using Proof=p1entry::Proof;p1receipt::ReadInfo diagnostic{};
+    auto cache=[&](const auto& pair,uint64_t now,bool playing){return p1receipt::read_released(pair,k,mapped,1100,now,playing,&diagnostic);};
+    CHECK(cache(live,2099,false)==Proof::tagged);CHECK(cache(live,2101,false)==Proof::unknown);
+    CHECK(cache(live,2101,true)==Proof::tagged);CHECK(diagnostic.owner_age==1001);
+    CHECK(!live.coherent(k,7,15000,2101));CHECK(!live.matches(2101,nt::DisplayPhase::tagged_live,3,k.target,mapped));
+    CHECK(cache(live,11100,true)==Proof::tagged);CHECK(cache(live,11101,true)==Proof::unknown);
+    auto short_lease=live;short_lease.owner.receipt.ack_until=short_lease.observer.receipt.ack_until=4000;
+    CHECK(cache(short_lease,3999,true)==Proof::tagged);CHECK(cache(short_lease,4000,true)==Proof::unknown);
+    CHECK(std::string_view(diagnostic.reason)=="lease-expired");
+    auto altered=live;altered.observer.receipt.observed_state[0]^=1;CHECK(cache(altered,2101,true)==Proof::unknown);
+    altered=live;altered.observer.phase.target[0]^=1;CHECK(cache(altered,2101,true)==Proof::unknown);
+    altered=live;altered.observer.receipt.seq++;CHECK(cache(altered,2101,true)==Proof::unknown);
+    altered=live;altered.owner.receipt.stop_word=1;CHECK(cache(altered,2101,true)==Proof::unknown);
+    altered=live;altered.owner.receipt.ack_until=14000;CHECK(cache(altered,2101,true)==Proof::unknown);
+    altered=live;altered.observer.receipt.sample_ms=2102;CHECK(cache(altered,2101,true)==Proof::unknown);
+    altered=live;altered.owner.receipt.mac={};CHECK(cache(altered,2101,true)==Proof::unknown);
+    altered=live;altered.owner.phase=altered.observer.phase={nt::DisplayPhase::ready_sdr,k.target,2};
+    CHECK(cache(altered,2101,true)==Proof::unknown);CHECK(cache(altered,2101,false)==Proof::expired_ready);
+    CHECK(p1receipt::read_released(live,wrong,mapped,1100,2101,true)==Proof::unknown);
+    CHECK(p1receipt::read_released(live,k,mapped,2102,2101,true)==Proof::unknown);
+    p1receipt::Current empty;CHECK(empty.read(2101,true)==Proof::unknown);empty.stop();CHECK(empty.read(2101,true,&diagnostic)==Proof::unknown);
+    CHECK(std::string_view(diagnostic.reason)=="stopped");
     nt::Request q{k,0,nt::Cmd::release,7,4000,0,p,{}};
     CHECK(nt::seal_request(q,issuer_key));const auto mac=q.mac;
     q.pair.observer.receipt.sample_ms++;CHECK(nt::seal_request(q,issuer_key));CHECK(!nt::same_mac(q.mac,mac));
@@ -222,6 +251,7 @@ int wmain(int argc,wchar_t** argv){
     if(argc>1&&!wcscmp(argv[1],L"--p1-native-shadow-role")){
         ShadowWork worker;return nt::role_entry(argc,argv,worker);
     }
+    if(argc==2&&!wcscmp(argv[1],L"--phase-proof-test")){if(!phase_proof_checks()||!recovery_proof_checks())return 1;std::printf("PASS %u cached/fresh proof assertions; no hardware access.\n",checks);return 0;}
     if(argc!=2||wcscmp(argv[1],L"--self-test"))return 64;
     static_assert(!nt::physical_authority);
     if(!phase_proof_checks()||!recovery_proof_checks())return 1;

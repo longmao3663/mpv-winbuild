@@ -67,6 +67,26 @@ int wmain(int argc,wchar_t** argv){
   CHECK(c.l.claim_restore(c.clk.t,c.b.owner,c.auth));CHECK(!c.l.claim_restore(c.clk.t,c.b.owner,c.auth));
   CHECK(c.l.finish(c.clk.t,c.restored(),c.auth));CHECK(c.l.phase()==Phase::exact);
   CHECK(!c.l.physically_confirmed());CHECK(!c.renew());CHECK(!c.arm());}
+ // A single preparation grant has an absolute startup deadline. Independent
+ // READY/tagged proofs must not downgrade to 3s before the first film Present.
+ auto prepare=[](Case& c){
+   c.clk.t=1000;auto r=c.renewals(2,c.l.until_for_transport());
+   r.owner.observed_state=r.observer.observed_state=c.b.key.baseline;
+   r.owner=c.auth.sign(r.owner);r.observer=c.auth.sign(r.observer);
+   return c.l.renew(c.clk.t,r,c.auth,true)&&c.l.acknowledge_grant(c.clk.t,c.renewals(2,c.l.until_for_transport()),c.auth);
+ };
+ auto hold=[](Case& c){
+   return c.l.renew(c.clk.t,c.renewals(c.l.seq_for_transport()+1,c.l.until_for_transport()),c.auth,false,true)&&
+      c.l.acknowledge_grant(c.clk.t,c.renewals(c.l.seq_for_transport(),c.l.until_for_transport()),c.auth);
+ };
+ {Case c;CHECK(c.arm());CHECK(prepare(c));CHECK(c.l.until_for_transport()==16000);
+   c.clk.t=7500;CHECK(hold(c));CHECK(c.l.until_for_transport()==16000);
+   c.clk.t=10700;CHECK(hold(c));CHECK(c.l.until_for_transport()==16000);
+   c.clk.t=11200;CHECK(c.renew());CHECK(c.l.until_for_transport()==14200);
+   c.clk.t=11700;CHECK(!hold(c));CHECK(c.l.until_for_transport()==14200);}
+ {Case c;CHECK(c.arm());c.clk.t=1000;CHECK(!hold(c));CHECK(c.l.until_for_transport()==3100);}
+ {Case c;CHECK(c.arm());CHECK(prepare(c));c.clk.t=16000;CHECK(!hold(c));CHECK(!c.live());CHECK(c.l.current_public_state(c.clk.t,c.b.owner,c.b.key.target).reason==Stop::expired);}
+ {Case c;CHECK(c.arm());CHECK(prepare(c));c.clk.t=9000;c.stop(Stop::user);CHECK(!hold(c));CHECK(!c.live());}
  // Cold launch can take longer than a sample. It never extends a sample.
  {Case c;c.clk.t=1400;CHECK(c.arm());CHECK(c.live());}
  {Case c;auto old=c.renewals(1,0);c.clk.t=1400;CHECK(!c.l.arm(c.clk.t,old,c.auth));}

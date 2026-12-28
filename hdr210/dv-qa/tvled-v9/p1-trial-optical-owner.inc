@@ -74,7 +74,15 @@ public:
  bool unique_clean_journal()const{return checked&&initial_files()&&matchSavedHDR(baseline)&&matchSaved(baseline.nv)&&
     !std::filesystem::exists(fixedhost::localColorPath());}
  bool source_device_audio_preflight()const{return checked&&dev_ok()&&audio_verified()&&audio.phase()==au::Phase::Paused;}
- p1entry::Proof confirmed_pair()const noexcept{return released.read(now());}
+ p1entry::Proof confirmed_pair()const noexcept{
+  if(!first_submitted)return released.read(now());
+  p1receipt::ReadInfo detail{};const auto result=released.read(now(),true,&detail);
+  if(result!=p1entry::Proof::tagged)try{
+   fixedhost::note(std::format("P1 playing proof refused reason={} phase={} seq={} local_age={} owner_age={} observer_age={} now={} until={}",
+    detail.reason,int(detail.phase),detail.seq,detail.local_age,detail.owner_age,detail.observer_age,now(),detail.until));
+  }catch(...){}
+  return result;
+ }
  bool record(Edge e){return markOnce((L"p1-owner-entry-"+std::to_wstring(unsigned(e))+L".marker").c_str());}
  bool same_device_valid_frame(ID3D11Texture2D* t){return dev_ok()&&v9movie::valid_target(res.GetD3DDevice(),t);}
  bool original_prepare_to_sdr(){p1entry::KodiColourPrep p{exact,res,baseline,[this]{return live_private_grant()&&clean_exact_target();}};auto ok=p.start();
@@ -111,9 +119,17 @@ public:
   return gate.await_tag(*this);
  }
  bool publish(ID3D11Texture2D* t,unsigned epoch,int64_t at)override{
-  if(!epoch||!gate.permit_movie(*this)||!audio_verified()||!same_device_valid_frame(t))return false;
-  if(!v9movie::present_admitted(exact,res,t,[&]{return gate.permit_movie(*this)&&admitted();}))return false;
-  if(!first_submitted){first_submitted=true;if(!markOnce(L"p1-first-film-present.marker"))return false;}last_us=at;return true;
+  if(!epoch){fixedhost::note("P1 sink refused: epoch zero");return false;}
+  if(!gate.permit_movie(*this)){fixedhost::note("P1 sink refused: movie admission gate");return false;}
+  if(!audio_verified()){fixedhost::note("P1 sink refused: audio endpoint/track verification");return false;}
+  if(!same_device_valid_frame(t)){fixedhost::note("P1 sink refused: frame/device verification");return false;}
+  bool denied=false;
+  if(!v9movie::present_admitted(exact,res,t,[&]{
+      const bool ok=gate.permit_movie(*this)&&admitted();denied=denied||!ok;return ok;})){
+   fixedhost::note(denied?"P1 sink refused: Present recheck":"P1 sink refused: candidate or native PresentHost/active state");
+   return false;
+  }
+  if(!first_submitted){if(!markOnce(L"p1-first-film-present.marker")){fixedhost::note("P1 sink refused: first Present receipt");return false;}first_submitted=true;}last_us=at;return true;
  }
  void receipt(std::string m)override{if(emit)emit(std::move(m));}
  void post_restore(tvled_p1::End)noexcept override{post_priority_stop();}

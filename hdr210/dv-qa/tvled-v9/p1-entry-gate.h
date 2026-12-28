@@ -45,7 +45,7 @@ public:
    // while both observers report the new state. Only a fresh READY pair
    // permits the next mutation.
    bool ready=false;
-   for(unsigned probe=0;probe<300&&ok(o);++probe){
+   for(unsigned probe=0;probe<1500&&ok(o);++probe){
     const auto proof=o.confirmed_pair();if(proof==Proof::ready_sdr){ready=true;break;}
     // A driver call can outlast sample freshness. Wait without presenting
     // while the independently committed grant and exact target are live.
@@ -62,7 +62,7 @@ public:
  template<class O>bool await_tag(O&o)noexcept {
   if(state_!=Phase::await_tag)return false;
   try{
-   for(unsigned probe=0;probe<300&&ok(o);++probe){
+   for(unsigned probe=0;probe<1500&&ok(o);++probe){
     auto proof=o.confirmed_pair();
     if(proof==Proof::tagged){if(!ok(o)||!o.record(Edge::tagged))return fail(o);state_=Phase::active;return true;}
     // ready_sdr may persist during the short driver transition. Unknown,
