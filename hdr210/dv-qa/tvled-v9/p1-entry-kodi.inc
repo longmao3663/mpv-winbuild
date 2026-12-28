@@ -6,18 +6,25 @@ struct KodiColourPrep {
  DX::CDolbyVisionOutput& dv; DX::DeviceResources& res; const CompleteState& initial;
  std::function<bool()> still_safe;
  bool start(){
-   if(!still_safe()||!testOrigin(initial)||!res.GetD3DDevice()||!fixedhost::window)return false;
+   if(!still_safe()||!tvled_p1::supervision::observer::admissible_origin(initial)||!res.GetD3DDevice()||!fixedhost::window)return false;
    // Caller must first durably bind a unique approved, exclusively owned P1
    // directory for original Kodi markers. Never borrow core15's data directory.
    fixedhost::controller=&dv;fixedhost::playing=true;fixedhost::dv_setting=true;
    fixedhost::adjust_refresh=true;fixedhost::adjust_hdr=bool(initial.hdrUser);
    dv.SetWindow(fixedhost::window);
    auto d=drsProbe(true);auto post=readComplete();
-   if(!post||!sameComplete(initial,*post)||!v9fixed::permit(testOrigin(*post),fixedLink(*post),d,false)||!still_safe())return false;
+   if(!post||!sameComplete(initial,*post)||!v9fixed::permit(tvled_p1::supervision::observer::admissible_origin(*post),fixedLink(*post),d,false)||!still_safe())return false;
    res.RecreateSwapChain();
    if(!res.GetSwapChain()||!res.GetBackBuffer().Get()||
       !dv.CanEnable(fixedhost::width,fixedhost::height,fixedhost::fps)||!still_safe())return false;
    if(initial.hdrUser&&res.GetBackBuffer().GetFormat()!=DXGI_FORMAT_R10G10B10A2_UNORM)return false;
+   // An existing SDR RGB8 full-range desktop needs no colour/HDR SET.
+   // Re-read it after swapchain creation and require independent receipts.
+   if(!initial.hdrUser){
+      auto live=readComplete();
+      return live&&sameComplete(initial,*live)&&readyCarrier(*live,initial)&&still_safe()&&
+         res.GetBackBuffer().GetFormat()==DXGI_FORMAT_B8G8R8A8_UNORM&&markOnce(L"p1-sdr-ready.marker");
+   }
    dv.PrepareColour(fixedhost::fps);
    if(initial.hdrUser){
       auto rgb=waitState("P1 original PrepareColour", [&](const CompleteState&s){return sameTargetTiming(s,initial)&&rgb8(s)&&normalHDR(s);});

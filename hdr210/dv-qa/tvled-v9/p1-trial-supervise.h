@@ -34,18 +34,18 @@ inline std::optional<bool> path_exists(const std::filesystem::path& p)noexcept{
  auto a=GetFileAttributesW(p.c_str());if(a!=INVALID_FILE_ATTRIBUTES)return true;
  auto e=GetLastError();return e==ERROR_FILE_NOT_FOUND||e==ERROR_PATH_NOT_FOUND?std::optional<bool>(false):std::nullopt;
 }
-inline bool clear_global_pending(const std::filesystem::path& root)noexcept{
- return root==std::filesystem::path(approved_root)&&!unresolved_playback_journal();
+inline bool clear_global_pending(const std::filesystem::path& root,const sv::Key& key)noexcept{
+ return root==std::filesystem::path(approved_root)&&!unresolved_playback_journal(key.target,key.baseline);
 }
 struct Outcome{int code=65;bool original_release=false,restored_exact=false,owner_reported_first_flip=false;unsigned cycles=0;};
 inline Outcome supervise(const Scope& q,Outer& outer)noexcept{try{
  Outcome result;const auto root=std::filesystem::path(approved_root);
- if(!q.valid()||!outer.bound_to_original_app(q)||!clear_global_pending(root)||!empty((root/q.preapproved_leaf).wstring()))return result;
+ if(!q.valid()||!outer.bound_to_original_app(q)||!clear_global_pending(root,q.key)||!empty((root/q.preapproved_leaf).wstring()))return result;
  // An independent correctly pinned GUI has already asked. Native consent is
  // default No. Repeat both identity and read-only evidence afterwards.
  if(!outer.confirm_native_default_no(q)||!outer.bound_to_original_app(q)||outer.interrupted())return result;
  native::old::Handle monopoly(CreateMutexW(nullptr,TRUE,L"Local\\YUPlayer-P1-Kodi-TVLED-OneTrial-v1"));
- if(!monopoly.ok()||GetLastError()==ERROR_ALREADY_EXISTS||!clear_global_pending(root))return result;
+ if(!monopoly.ok()||GetLastError()==ERROR_ALREADY_EXISTS||!clear_global_pending(root,q.key))return result;
  p1kodi_get::Reading r{};if(!p1kodi_get::fresh_ordinary(r)||r.target!=q.key.target||r.state!=q.key.baseline||
    p1kodi_get::classify_hdr_origin().phase!=p1kodi_get::Observed::origin)return result;
  sv::NativeClock clock;Channels channels;if(!channels.prepare())return result;
@@ -86,13 +86,23 @@ inline Outcome supervise(const Scope& q,Outer& outer)noexcept{try{
  Settle settle;bool prep_issued=false;auto reason=sv::Stop::expired;const auto marker=run_path/L"p1-owner-entry-1.marker";
  while(clock.now_ms()<b->hard_until){
   if(outer.interrupted()||group.cancelled(lease)){reason=outer.interrupted()?sv::Stop::user:sv::Stop::backend;break;}
-    if(!result.owner_reported_first_flip){auto first=path_exists(run_path/L"p1-first-film-present.marker");if(!first){reason=sv::Stop::journal;break;}
+  const auto due=renewal_due(lease.last_commit_for_transport(),clock.now_ms(),group.current_public_state(lease).lease_until);
+  if(due==Next::stop){reason=sv::Stop::expired;break;}
+  if(due==Next::wait_without_renew){Sleep(8);continue;}
+  if(!result.owner_reported_first_flip){auto first=path_exists(run_path/L"p1-first-film-present.marker");if(!first){reason=sv::Stop::journal;break;}
     if(*first){result.owner_reported_first_flip=true;if(!outer.publish_first_present(1)){reason=sv::Stop::protocol;break;}}}
+  // Once live, the authenticated owner and independent observer both
+  // verify the exact tagged state on every cycle. Avoid a third serial DRS
+  // query delaying their time-sensitive samples.
+  if(result.owner_reported_first_flip){
+    if(!group.cycle(lease,false)){reason=sv::Stop::health;break;}
+    ++result.cycles;continue;
+  }
   auto prep=path_exists(marker),en=path_exists(run_path/L"p1-owner-entry-3.marker");if(!prep||!en){reason=sv::Stop::journal;break;}
   auto intent=path_exists(run_path/L"p1-owner-entry-0.marker");
   if(!intent){reason=sv::Stop::journal;break;}
   const bool request_prep=*intent&&!*prep&&!prep_issued;
-  auto read=p1kodi_get::classify_hdr_origin();
+  auto read=p1kodi_get::classify_hdr_origin(&q.key.nonce);
   auto transient=read.phase==p1kodi_get::Observed::unknown&&*prep?p1kodi_get::known_prepare_only():p1kodi_get::PrepTransient::unknown;
   auto s=group.current_public_state(lease);const auto now=clock.now_ms();
   const auto action=settle.observe(now,s.lease_until,*prep,s.cancelled||outer.interrupted(),read.phase,transient,*en,prep_issued);
@@ -100,7 +110,7 @@ inline Outcome supervise(const Scope& q,Outer& outer)noexcept{try{
   if(action==Next::wait_without_renew){Sleep(8);continue;}
   if(!group.cycle(lease,false,request_prep)){reason=sv::Stop::health;break;}
   if(request_prep)prep_issued=true;
-  ++result.cycles;Sleep(unsigned(sv::min_renew_ms+25));
+  ++result.cycles;
  }
  group.stop(lease,reason);if(watchdog.joinable())watchdog.join();
  const auto failed_stage=group.startup_stage;
@@ -119,10 +129,22 @@ inline Outcome supervise(const Scope& q,Outer& outer)noexcept{try{
  DWORD owner_code=STILL_ACTIVE;const bool ended=owner_handle&&WaitForSingleObject(owner_handle,0)==WAIT_OBJECT_0;
  const bool normal=ended&&GetExitCodeProcess(owner_handle,&owner_code)&&owner_code==0;
  const bool saved=path_exists(run_path/L"p1-lease-v2.log").value_or(false);
- const bool tried=path_exists(run_path/L"p1-owner-entry-1.marker").value_or(false);
+ const auto attempted=path_exists(run_path/L"p1-owner-entry-1.marker");
+ const bool tried=attempted.value_or(true);
+ if(!attempted||(!tried&&result.owner_reported_first_flip))result.restored_exact=false;
+ if(result.restored_exact&&ended&&normal&&saved){
+  p1kodi_get::Reading final_state{};
+  if(p1kodi_get::fresh_ordinary(final_state)&&final_state.target==q.key.target&&final_state.state==q.key.baseline){
+   native::old::Handle marker_file(CreateFileW((run_path/L"p1-recovery-complete.marker").c_str(),
+       GENERIC_WRITE,FILE_SHARE_READ,nullptr,CREATE_NEW,FILE_FLAG_WRITE_THROUGH|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+   if(!marker_file.ok()){result.restored_exact=false;startup_failure("recovery_marker");}
+  }else{result.restored_exact=false;startup_failure("final_desktop_readback");}
+ }
  const bool status=outer.publish_recovery(result.restored_exact,ended,normal,saved,tried);
  if(!ended||!normal||!saved||!status){result.code=70;return result;}
- result.code=result.restored_exact?(result.owner_reported_first_flip?0:69):70;
+ // This is the guardian shutdown result. Only first_presented reports
+ // movie output. A clean abort before that must not look like a crash.
+ result.code=result.restored_exact?0:70;
  return result;
  }catch(...){return {71};}}
 }

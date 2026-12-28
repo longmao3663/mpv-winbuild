@@ -75,7 +75,7 @@ int wmain(int argc,wchar_t** argv){
  // having to run renew() or process the ordinary control queue.
  {Case c;CHECK(c.arm());c.clk.t=3100;CHECK(!c.live());c.l.poll(c.clk.t,c.auth);
   CHECK(c.l.phase()==Phase::stopping);CHECK(c.l.current_public_state(c.clk.t,c.b.owner,c.b.key.target).reason==Stop::expired);
-  c.clk.t+=8000;c.l.poll(c.clk.t,c.auth);CHECK(c.l.phase()==Phase::unknown);
+  c.clk.t+=recovery_ms;c.l.poll(c.clk.t,c.auth);CHECK(c.l.phase()==Phase::unknown);
   CHECK(!c.l.claim_restore(c.clk.t,c.b.owner,c.auth));CHECK(!c.l.physically_confirmed());}
  for(unsigned i=1;i<=4;++i){Case c;CHECK(c.arm());c.clk.t=200;c.auth.retained[i]=false;c.l.poll(c.clk.t,c.auth);
     CHECK(!c.live());CHECK(c.l.phase()==(i==1?Phase::unknown:Phase::stopping));

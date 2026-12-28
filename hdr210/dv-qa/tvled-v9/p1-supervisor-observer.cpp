@@ -46,6 +46,18 @@ int wmain(int argc,wchar_t** argv){
     CHECK(target!=obs::canonical_target(LUID{123,456},7,o.nv.id,L"display1",L"another-sink"));
     CHECK(obs::classify(o,o)==obs::Mode::ordinary);
     CHECK(obs::classify(live,o)==obs::Mode::carrier);
+    auto tagged=live;tagged.nv.hdr.hdrMode=NV_HDR_MODE_OFF;
+    CHECK(obs::tagged_sdr_only(tagged,o));CHECK(!obs::tagged_sdr_only(live,o));
+    auto sdr=tagged;sdr.nv.timing=o.nv.timing;
+    CHECK(obs::admissible_origin(sdr));CHECK(obs::admissible_origin(o));
+    CHECK(!obs::admissible_origin(tagged));CHECK(!obs::admissible_origin(live));
+    auto deny_origin=[&](auto change){auto s=sdr;change(s);CHECK(!obs::admissible_origin(s));};
+    deny_origin([](auto&s){s.osBpc=10;});deny_origin([](auto&s){s.wcgUser=1;});
+    deny_origin([](auto&s){s.vrrRequested=1;});deny_origin([](auto&s){s.nv.color.data.dynamicRange=NV_DYNAMIC_RANGE_CEA;});
+    auto invalid_tag=[&](auto change){auto s=tagged;change(s);CHECK(!obs::tagged_sdr_only(s,o));};
+    invalid_tag([](auto&s){s.osBpc=10;});invalid_tag([](auto&s){s.wcgUser=1;});
+    invalid_tag([](auto&s){s.nv.timing.pclk++;});invalid_tag([](auto&s){s.nv.id++;});
+    invalid_tag([](auto&s){s.vrrActive=1;});invalid_tag([](auto&s){s.nv.timing.etc.status=0;});
     auto digest=obs::canonical_state(o);CHECK(nonzero(digest));CHECK(digest!=obs::canonical_state(live));
     auto tamper=[&](auto change){auto s=o;change(s);CHECK(!sameComplete(o,s));CHECK(obs::canonical_state(s)!=digest);};
     tamper([](auto&s){s.nv.timing.HFrontPorch++;});tamper([](auto&s){s.nv.timing.pclk++;});

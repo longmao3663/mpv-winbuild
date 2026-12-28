@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 #include "p1-app-trial-wire.h"
-#include "p1-mpls-timeline.h"
+#include "p1-title.h"
+#include <map>
 #include <bluray.h>
 #include <filesystem>
 #include <chrono>
@@ -57,10 +58,10 @@ inline std::optional<Video> probe(std::string_view path,std::string& reason){
  if(count==2){
   unsigned groups=0;
   for(unsigned i=0;i<f->nb_stream_groups;i++){
-   const auto* g=f->stream_groups[i];if(g->type!=AV_STREAM_GROUP_PARAMS_DOLBY_VISION)continue;
-   ++groups;if(g->nb_entries!=2||!g->params.layered_video||g->params.layered_video->el_index>1||!g->entries||
-      !g->entries[0]||!g->entries[1]||g->entries[0]->type!=AV_STREAM_GROUP_ENTRY_STREAM||g->entries[1]->type!=AV_STREAM_GROUP_ENTRY_STREAM)return {};
-   const unsigned e=g->params.layered_video->el_index;auto* b=g->entries[1-e]->stream;auto* el=g->entries[e]->stream;
+   const auto* group=f->stream_groups[i];if(group->type!=AV_STREAM_GROUP_PARAMS_DOLBY_VISION)continue;
+   ++groups;if(group->nb_entries!=2||!group->params.layered_video||group->params.layered_video->el_index>1||!group->entries||
+      !group->entries[0]||!group->entries[1]||group->entries[0]->type!=AV_STREAM_GROUP_ENTRY_STREAM||group->entries[1]->type!=AV_STREAM_GROUP_ENTRY_STREAM)return {};
+   const unsigned e=group->params.layered_video->el_index;auto* b=group->entries[1-e]->stream;auto* el=group->entries[e]->stream;
    if(!picture(b)||!picture(el)||b==el||b->index<0||el->index<0||
      unsigned(b->index)>=f->nb_streams||unsigned(el->index)>=f->nb_streams||
      f->streams[b->index]!=b||f->streams[el->index]!=el)return {};
@@ -133,6 +134,8 @@ struct Source {
  Media request{};Digest identity{};std::string file,playlist;
  Video video{};int64_t duration_us{};
  std::vector<Handle> locks;
+ std::optional<p1film::Title> title;
+ std::string audio_path()const{return title?title->audio_url():file;}
  bool ready()const{return !file.empty()&&p1app::nz(identity)&&!locks.empty()&&
     std::all_of(locks.begin(),locks.end(),[](auto& x){return x.ok();});}
 };
@@ -145,7 +148,8 @@ inline std::optional<Source> open(const Media& request,std::string& reason){
  auto add=[&](std::string_view v){evidence.insert(evidence.end(),v.begin(),v.end());evidence.push_back(0);};
  auto lock=[&](const fs::path& f){Handle h;if(!locked_file(f,h,evidence))return false;
     s.locks.push_back(std::move(h));add(p1app::utf8(f.wstring()));return true;};
- fs::path file=path;std::optional<tvled_p1_mpls::Clip> clip;int64_t duration=0;
+ auto num=[&](uint64_t v){for(int j=0;j<8;++j){evidence.push_back(uint8_t(v));v>>=8;}};
+ auto video_identity=[&](const Video& v){num(v.bl);num(v.el);num(v.origin_us);num(v.duration_us);};
  if(p1app::get_text(request.kind)=="bd"){
   reason="bdmv-root-or-title";
   auto id=p1app::get_text(request.playlist);
@@ -155,24 +159,32 @@ inline std::optional<Source> open(const Media& request,std::string& reason){
   auto metadata=path/L"BDMV"/L"PLAYLIST"/(std::wstring(id.begin(),id.end())+L".mpls");
   if(!lock(metadata))return {};
   auto timeline=tvled_p1_mpls::Timeline::open(path,id);
-  if(timeline.clips().size()!=1){reason="bdmv-multi-playitem-not-supported";return {};}
-  clip=timeline.clips().front();file=clip->path;duration=tvled_p1_mpls::to_us(timeline.duration90());
+  namespace bd=tvled_p1_mpls;
+  s.duration_us=bd::to_us(timeline.duration90());
+  s.title.emplace(p1film::Title{std::move(timeline),{}});
+  std::map<fs::path,Video> checked;
+  for(const auto& c:s.title->timeline.clips()){
+   const auto name=p1app::utf8(c.path.wstring());
+   auto found=checked.find(c.path);
+   if(found==checked.end()){
+    reason="source-file-changed-or-not-readable";if(!lock(c.path))return {};
+    auto video=probe(name,reason);if(!video)return {};
+    found=checked.emplace(c.path,*video).first;
+   }
+   const auto& v=found->second;
+   reason="bdmv-unmatched-playitem";
+   if(!v.split||!c.bl_pid||!c.el_pid||int(c.bl_pid)!=v.bl_pid||int(c.el_pid)!=v.el_pid||
+      v.origin_us>bd::to_us(c.in90)+42000||bd::to_us(c.out90)-v.origin_us>v.duration_us+42000)return {};
+   if(s.title->items.empty()){s.file=name;s.video=v;}
+   s.title->items.push_back({name,v.origin_us});
+   add(c.id);num(c.start90);num(c.in90);num(c.out90);num(c.bl_pid);num(c.el_pid);video_identity(v);
+  }
+ }else{
+  reason="source-file-changed-or-not-readable";if(!lock(path))return {};
+  s.file=p1app::utf8(path.wstring());auto v=probe(s.file,reason);if(!v)return {};
+  s.video=*v;s.duration_us=v->duration_us;video_identity(*v);
  }
- reason="source-file-changed-or-not-readable";if(!lock(file))return {};
- s.file=p1app::utf8(file.wstring());auto v=probe(s.file,reason);if(!v)return {};
- if(clip){
-  reason="bdmv-trimmed-or-unmatched-playitem";
-  // The continuous owner consumes one complete co-timed file until EOF.
-  // Never play material outside a trimmed title; multi-file and trimmed
-  // titles need playlist-relative audio/decoder boundary integration.
-  if(!v->split||!clip->bl_pid||!clip->el_pid||int(clip->bl_pid)!=v->bl_pid||int(clip->el_pid)!=v->el_pid||
-     std::llabs(tvled_p1_mpls::to_us(clip->in90)-v->origin_us)>12||
-     std::llabs(duration-v->duration_us)>42000)return {};
- }
- s.video=*v;s.duration_us=duration?duration:v->duration_us;
- reason="source-identity";
- auto num=[&](uint64_t v){for(int j=0;j<8;++j){evidence.push_back(uint8_t(v));v>>=8;}};
- num(s.video.bl);num(s.video.el);num(s.video.origin_us);num(s.video.duration_us);num(s.duration_us);
+ reason="source-identity";num(s.duration_us);
  if(!p1app::sha(evidence.data(),evidence.size(),s.identity)||!s.ready())return {};
  reason.clear();return s;
  }catch(...){if(reason.empty())reason="source-resolver";return {};}

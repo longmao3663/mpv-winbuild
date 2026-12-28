@@ -229,6 +229,16 @@ inline int role_entry(int argc,wchar_t** argv,RoleWork& work){
             stop_once();return 68;
         }
         if(ctx.cancelled())stop_once();
+        // STOP can race a genuine, already dispatched renewal. Return no
+        // receipt, but retain the original process for CLAIM and recovery.
+        // State 3 is cancellation only, never an authenticated reply.
+        auto cancel_renewal=[&](){
+            stop_once();InterlockedExchange(&box->state,3);return SetEvent(response)!=FALSE;
+        };
+        if(stopped&&(q.cmd==Cmd::challenge||q.cmd==Cmd::proposal_ack||q.cmd==Cmd::commit||q.cmd==Cmd::release)){
+            if(!cancel_renewal())return 73;
+            continue;
+        }
         Purpose purpose=Purpose::renew;
         const auto t=GetTickCount64(),stop_time=q.stop>>8;
         const bool recovery_bound=stopped&&q.stop&&stop_time&&stop_time<=t&&t-stop_time<recovery_ms&&
@@ -252,7 +262,12 @@ inline int role_entry(int argc,wchar_t** argv,RoleWork& work){
                 ctx.proof_=q.pair;ctx.have_proof_=true;ctx.effective_seq_=q.seq;
             }
             seq=q.seq;ctx.effective_until=proposal;pending=proposal=0;have_own_proposal=false;
-            if(!work.committed(ctx)){stop_once();return 69;}
+            if(!work.committed(ctx)){
+                // A failed local grant must never release another frame.
+                // Keep the authenticated role available for STOP cleanup.
+                if(!cancel_renewal())return 73;
+                continue;
+            }
         }else if(q.cmd==Cmd::claim&&recovery_bound&&role==0&&!claimed){
             // If a grant proposal failed before owner RELEASE, the old actual
             // owner still owns cleanup. A STOP carries at most one newer
@@ -278,9 +293,17 @@ inline int role_entry(int argc,wchar_t** argv,RoleWork& work){
         ctx.recovery_deadline_=purpose==Purpose::restore?absolute_recovery_until(q.stop,begin):0;
         if(purpose==Purpose::restore&&!ctx.recovery_deadline_)return 79;
         auto sample=work.sample(ctx,q.cmd,purpose);auto now=GetTickCount64();ctx.recovery_deadline_=0;
-        if(!sample||!sample->healthy||!nonzero(sample->observed)||sample->sample_ms<begin||sample->sample_ms>now||
-           ((purpose==Purpose::renew&&(now-begin>max_sample_age_ms||ctx.cancelled()))||
-            (purpose==Purpose::restore&&(!absolute_recovery_until(q.stop,now)||now-sample->sample_ms>max_sample_age_ms)))){stop_once();return 71;}
+        const bool invalid=!sample||!sample->healthy||!nonzero(sample->observed)||
+                           sample->sample_ms<begin||sample->sample_ms>now;
+        // A failed/slow GET is not process death. Invalidate the renewal,
+        // signal STOP, then require a separate, fresh CLAIM on this process.
+        // Never reuse a missing sample as evidence of a recoverable state.
+        if(purpose==Purpose::renew&&(ctx.cancelled()||invalid||now-begin>max_sample_age_ms)){
+            if(!cancel_renewal())return 73;
+            continue;
+        }
+        if(invalid||(purpose==Purpose::restore&&(!absolute_recovery_until(q.stop,now)||
+           now-sample->sample_ms>max_sample_age_ms))){stop_once();return 71;}
         SignedSample r{{ctx.key,ctx.self,Role(role),purpose,q.seq,q.ack,sample->sample_ms,q.stop,true,sample->observed,{}},
                        {sample->phase,sample->target,sample->phase_epoch}};
         if(purpose==Purpose::renew&&role==0&&q.cmd!=Cmd::release&&!r.phase.valid(ctx.key)){stop_once();return 75;}
@@ -334,7 +357,8 @@ struct Endpoint {
             auto copy=latest_sample;return seal_receipt(copy,secret,last_cmd)&&same_mac(copy.receipt.mac,receipt.mac);
         }catch(...){return false;}
     }
-    bool call(Cmd cmd,uint64_t seq,uint64_t ack,uint64_t stop_word,Receipt& out,const PhaseProof& pair={},const RecoveryProof& recovery={}){
+    struct Pending { Cmd cmd{}; uint64_t seq{},ack{},stop_word{},absolute{}; };
+    bool send(Cmd cmd,uint64_t seq,uint64_t ack,uint64_t stop_word,Pending& pending,const PhaseProof& pair={},const RecoveryProof& recovery={}){
         if(!box||!live()||InterlockedCompareExchange(&box->state,0,0)!=0)return false;
         const bool recovery_call=cmd==Cmd::claim||cmd==Cmd::recover||cmd==Cmd::finalize||cmd==Cmd::verify_final;
         const auto absolute=recovery_call?absolute_recovery_until(stop_word,GetTickCount64()):GetTickCount64()+800;
@@ -343,13 +367,37 @@ struct Endpoint {
         if(!seal_request(q,secret))return false;
         box->request=q;MemoryBarrier();InterlockedExchange(&box->state,1);
         if(!SetEvent(request.h))return false;
+        pending={cmd,seq,ack,stop_word,absolute};
+        return true;
+    }
+    bool collect(const Pending& pending,Receipt& out){
+        const auto [cmd,seq,ack,stop_word,absolute]=pending;
         HANDLE handles[]{response.h,proc.process.h};
         const auto now=GetTickCount64();
-        if(now>=absolute||WaitForMultipleObjects(2,handles,FALSE,DWORD(absolute-now))!=WAIT_OBJECT_0||GetTickCount64()>=absolute||
-           InterlockedCompareExchange(&box->state,2,2)!=2)return false;
+        if(now>=absolute||WaitForMultipleObjects(2,handles,FALSE,DWORD(absolute-now))!=WAIT_OBJECT_0)return false;
+        if(InterlockedCompareExchange(&box->state,0,3)==3)return false;
+        if(InterlockedCompareExchange(&box->state,2,2)!=2)return false;
+        if(GetTickCount64()>=absolute){InterlockedExchange(&box->state,0);return false;}
         MemoryBarrier();latest_sample=box->reply;out=latest_sample.receipt;InterlockedExchange(&box->state,0);
         latest=out;last_cmd=cmd;have_receipt=true;
         return verify(out)&&out.seq==seq&&out.ack_until==ack&&out.stop_word==stop_word;
+    }
+    // A timed-out renewal may still own the mailbox. Consume its completion
+    // without trusting it, within the original absolute STOP recovery budget.
+    bool drain_cancelled(uint64_t sw){
+        if(!box)return false;
+        if(!InterlockedCompareExchange(&box->state,0,0))return true;
+        auto now=GetTickCount64(),until=absolute_recovery_until(sw,now);
+        if(!until||until<=now)return false;
+        HANDLE waits[]{response.h,proc.process.h};
+        if(WaitForMultipleObjects(2,waits,FALSE,DWORD(until-now))!=WAIT_OBJECT_0)return false;
+        auto state=InterlockedCompareExchange(&box->state,0,0);
+        if(state!=2&&state!=3)return false;
+        InterlockedExchange(&box->state,0);return true;
+    }
+    bool call(Cmd cmd,uint64_t seq,uint64_t ack,uint64_t stop_word,Receipt& out,const PhaseProof& pair={},const RecoveryProof& recovery={}){
+        Pending pending{};
+        return send(cmd,seq,ack,stop_word,pending,pair,recovery)&&collect(pending,out);
     }
 };
 class Group final:public Auth {
@@ -422,9 +470,22 @@ public:
     bool exchange(Cmd cmd,uint64_t seq,uint64_t ack,Renewal& out){
         Receipt watch{};
         Receipt* rows[]{&out.owner,&out.controller,&out.observer,&watch};
-        for(size_t i=0;i<roles_.size();++i)
-            if(!roles_[i].call(cmd,seq,ack,0,*rows[i])){startup_role=int(i);return false;}
-        return true;
+        // Independent processes sample the same observation window. Keep
+        // the original deadline per request and drain every dispatched reply
+        // before recovery, even if a peer fails. COMMIT/RELEASE stay ordered.
+        std::array<Endpoint::Pending,4> pending{};
+        size_t sent=0;
+        for(;sent<roles_.size();++sent)
+            if(!roles_[sent].send(cmd,seq,ack,0,pending[sent]))break;
+        bool ok=sent==roles_.size();
+        startup_role=ok?-1:int(sent);
+        for(size_t i=0;i<sent;++i){
+            if(!roles_[i].collect(pending[i],*rows[i])){
+                if(ok)startup_role=int(i);
+                ok=false;
+            }
+        }
+        return ok;
     }
     // The only allowed public Host gate for this transport. Lease alone has
     // acknowledged a proposal before each child has observed COMMIT.
@@ -542,13 +603,13 @@ public:
         SetEvent(stop_.h);
         Receipt c{};auto seq=l.seq_for_transport(),deadline=l.until_for_transport(),sw=l.stop_word();
         restore_stage="claim";
-        if(!roles_[0].call(Cmd::claim,seq,deadline,sw,c)||
+        if(!roles_[0].drain_cancelled(sw)||!roles_[0].call(Cmd::claim,seq,deadline,sw,c)||
            !l.claim_restore(clock_.now_ms(),binding_.owner,*this)){l.finish_unknown(clock_.now_ms());return false;}
         Restoration first{};
         restore_stage="owner";
         if(!roles_[0].call(Cmd::recover,seq,deadline,sw,first.owner)){l.finish_unknown(clock_.now_ms());return false;}
         restore_stage="observer";
-        if(!roles_[2].call(Cmd::recover,seq,deadline,sw,first.observer)){l.finish_unknown(clock_.now_ms());return false;}
+        if(!roles_[2].drain_cancelled(sw)||!roles_[2].call(Cmd::recover,seq,deadline,sw,first.observer)){l.finish_unknown(clock_.now_ms());return false;}
         restore_stage="pair";
         const RecoveryProof proof{roles_[0].latest_sample,roles_[2].latest_sample};
         const auto digest=recovery_digest(proof);

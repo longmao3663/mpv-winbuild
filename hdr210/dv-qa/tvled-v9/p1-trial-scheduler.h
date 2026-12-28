@@ -3,7 +3,14 @@
 #include "p1-native-observer-bridge.h"
 namespace p1trial {
 enum class Next {cycle,wait_without_renew,stop};
+// Group::cycle treats an early renewal as terminal. Pace from completion
+// of the durable owner release, including the initial arm.
+inline Next renewal_due(uint64_t completed,uint64_t now,uint64_t until)noexcept{
+ if(now<completed||now>=until)return Next::stop;
+ return now-completed<tvled_p1::supervision::min_renew_ms?Next::wait_without_renew:Next::cycle;
+}
 class Settle final{
+ bool saw_tag_only_{};
  p1kodi_get::Observed last_=p1kodi_get::Observed::origin; unsigned order_{};
  uint64_t first_{},enable_wait_{};bool stopped_{};
 public:
@@ -19,7 +26,13 @@ public:
   if(durable_prep&&last_==S::origin&&state==S::origin){
    if(order_||durable_enable)return fail();if(!first_)first_=now;
    return now-first_<prepare_limit?Next::wait_without_renew:fail();}
-  if(durable_enable&&last_==S::ready_sdr&&state==S::ready_sdr){
+  // Kodi applies the timing tag before setting mode 7. This intermediate
+  // can consume the existing deadline only. It never authorizes a flip.
+  const bool tag_only=state==S::unknown&&trans==I::tagged_sdr;
+  if(tag_only&&(!durable_enable||last_!=S::ready_sdr))return fail();
+  if(saw_tag_only_&&state!=S::tagged_carrier&&!tag_only)return fail();
+  if(tag_only)saw_tag_only_=true;
+  if(durable_enable&&last_==S::ready_sdr&&(state==S::ready_sdr||tag_only)){
    if(!enable_wait_)enable_wait_=now;return now-enable_wait_<2000?Next::wait_without_renew:fail();}
   if(state!=S::unknown){
    auto rank=[](S v){return unsigned(v);};

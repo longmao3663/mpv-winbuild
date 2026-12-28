@@ -10,6 +10,7 @@
 #include <vector>
 #include <filesystem>
 #include <optional>
+#include <algorithm>
 #include "p1-supervisor-lease.h"
 namespace p1trial {
 namespace s=tvled_p1::supervision;
@@ -33,7 +34,38 @@ inline bool valid_path_handle(HANDLE d,const std::wstring& wanted){
   (info.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)&&!(info.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT);
 }
 // Recovery evidence from both original QA and the approved playback parent.
-inline bool unresolved_playback_journal()noexcept{try{
+// A session that reached mutation intent must match its full baseline.
+// An inactive reservation that never reached intent has no display changes
+// to restore. Its old desktop mode must not pin the user's current mode.
+inline bool matches_history(const std::array<uint8_t,400>& data,const std::wstring& leaf,
+                            const s::Digest& target,const s::Digest& baseline,bool never_started=false){
+ s::Nonce nonce{};std::copy_n(data.begin()+8,nonce.size(),nonce.begin());
+ s::Digest saved_target{},saved_baseline{};
+ std::copy_n(data.begin()+32,saved_target.size(),saved_target.begin());
+ std::copy_n(data.begin()+64,saved_baseline.size(),saved_baseline.begin());
+ return std::equal(data.begin(),data.begin()+8,"YUP1ONC2")&&s::nonzero(nonce)&&
+        leaf==L"p1-hdmi-"+nonce_hex(nonce)&&s::nonzero(target)&&s::nonzero(baseline)&&
+        s::nonzero(saved_target)&&s::nonzero(saved_baseline)&&
+        (never_started||(target==saved_target&&baseline==saved_baseline));
+}
+inline bool inactive_history(const std::filesystem::path& path,const s::Digest& target,
+                             const s::Digest& baseline,bool never_started){
+ Files prior;
+ prior.dir=CreateFileW(path.c_str(),FILE_LIST_DIRECTORY|FILE_READ_ATTRIBUTES,
+     FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_EXISTING,
+     FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+ if(prior.dir==INVALID_HANDLE_VALUE||!valid_path_handle(prior.dir,path.wstring()))return false;
+ // A live coordinator holds GENERIC_WRITE. Deny writers while checking.
+ prior.once=CreateFileW((path/L"p1-session-consumed.bin").c_str(),GENERIC_READ,
+     FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+ BY_HANDLE_FILE_INFORMATION info{};std::array<uint8_t,400> raw{};DWORD n{};
+ return prior.once!=INVALID_HANDLE_VALUE&&GetFileInformationByHandle(prior.once,&info)&&
+     !(info.dwFileAttributes&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY))&&
+     info.nNumberOfLinks==1&&!info.nFileSizeHigh&&info.nFileSizeLow==raw.size()&&
+     ReadFile(prior.once,raw.data(),DWORD(raw.size()),&n,nullptr)&&n==raw.size()&&
+     matches_history(raw,path.filename().wstring(),target,baseline,never_started);
+}
+inline bool unresolved_playback_journal(const s::Digest& target={},const s::Digest& baseline={})noexcept{try{
  const std::filesystem::path qa(LR"(D:\tvled-workspace\br_dev_dv\qa)"), sessions=qa/L"p1-play-sessions";
  constexpr const wchar_t* names[]={L"kodi-exact-one-shot-pending.txt",L"kodi-exact-owner-pending.txt",
  L"hdr42212-start-pending.bin",L"kodi-exact-baseline-pending.bin",L"dolbyvision-colour.bin",L"color-restore-attempted.marker",
@@ -45,7 +77,22 @@ inline bool unresolved_playback_journal()noexcept{try{
   std::error_code ec;std::filesystem::directory_iterator it(root,ec),end;if(ec)return true;
   for(;it!=end;it.increment(ec)){if(ec)return true;auto p=it->path();if(!leaf_ok(p.filename().wstring()))continue;
     auto a=GetFileAttributesW(p.c_str());if(a==INVALID_FILE_ATTRIBUTES||!(a&FILE_ATTRIBUTE_DIRECTORY)||(a&FILE_ATTRIBUTE_REPARSE_POINT))return true;
-    if(!absent(p/L"p1-session-consumed.bin"))return true;
+    if(!absent(p/L"p1-session-consumed.bin")){
+      if(root!=sessions)return true;
+      // Before the first possible SET only snapshots/reservations exist.
+      // After SET require completed independent recovery as well as live GETs.
+      bool untouched=absent(p/L"p1-owner-entry-1.marker")&&absent(p/L"p1-first-film-present.marker");
+      for(unsigned i=2;i<=4;++i)untouched=untouched&&absent(p/(L"p1-owner-entry-"+std::to_wstring(i)+L".marker"));
+      for(size_t i=4;i<std::size(names);++i)untouched=untouched&&absent(p/names[i]);
+      const bool never_started=untouched&&absent(p/L"p1-owner-entry-0.marker")&&
+          absent(p/L"p1-sdr-ready.marker")&&absent(p/L"p1-recovery-complete.marker");
+      if(!inactive_history(p,target,baseline,never_started))return true;
+      if(!untouched){
+        auto flags=GetFileAttributesW((p/L"p1-recovery-complete.marker").c_str());
+        if(flags==INVALID_FILE_ATTRIBUTES||(flags&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)))return true;
+      }
+      continue;
+    }
     for(auto n:names)if(!absent(p/n))return true;
   }if(ec)return true;
  }return false;

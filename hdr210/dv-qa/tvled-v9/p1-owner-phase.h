@@ -40,7 +40,14 @@ public:
    return v&&v->proof.owner.receipt.ack_until>now+s::ttl_ms&&read(now)==p1entry::Proof::origin;
  }
  p1entry::Proof read(uint64_t now)const noexcept {
-  auto v=value_.load();if(stopped_||!v||now<v->begin||now-v->begin>s::max_sample_age_ms)return p1entry::Proof::unknown;
+  auto v=value_.load();if(stopped_||!v||now<v->begin)return p1entry::Proof::unknown;
+  // A blocking Kodi Enable can outlast the SDR sample. Waiting is permitted
+  // only while its actual lease remains live. This cannot authorize a frame.
+  if(now-v->begin>s::max_sample_age_ms){
+   if(v->proof.owner.phase.phase==n::DisplayPhase::ready_sdr&&now<v->proof.owner.receipt.ack_until)
+    return p1entry::Proof::expired_ready;
+   return p1entry::Proof::unknown;
+  }
   const auto ph=v->proof.owner.phase.phase;return v->proof.matches(now,ph,uint64_t(ph),v->key.target,v->local)?
    to_entry(ph):p1entry::Proof::unknown;
  }

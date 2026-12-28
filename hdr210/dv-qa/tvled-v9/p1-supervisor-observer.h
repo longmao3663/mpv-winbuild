@@ -71,6 +71,17 @@ inline bool ready_sdr_state(const CompleteState& s,const CompleteState& original
         !s.hdrUser&&!s.wcgUser&&s.acMode==DISPLAYCONFIG_ADVANCED_COLOR_MODE_SDR&&
         rgb8(s)&&s.osEncoding==DISPLAYCONFIG_COLOR_ENCODING_RGB&&s.osBpc==8;
 }
+inline bool admissible_origin(const CompleteState& s)noexcept {
+    if((s.nv.timing.etc.status&0xffff)==DOLBY_VISION_TIMING_STATUS)return false;
+    return testOrigin(s)||ready_sdr_state(s,s);
+}
+// Timing alone permits waiting or rollback only.
+inline bool tagged_sdr_only(const CompleteState& s,const CompleteState& original)noexcept {
+    if((s.nv.timing.etc.status&0xffff)!=DOLBY_VISION_TIMING_STATUS)return false;
+    auto untagged=s;
+    untagged.nv.timing.etc.status=original.nv.timing.etc.status;
+    return ready_sdr_state(untagged,original);
+}
 inline Mode classify(const CompleteState& s,const CompleteState& original)noexcept {
     if(!fixedLink(s).fixed()||s.nv.id!=original.nv.id||!same_geometry(s.nv.timing,original.nv.timing))return Mode::unknown;
     const bool tag=(s.nv.timing.etc.status&0xffff)==DOLBY_VISION_TIMING_STATUS;
@@ -175,7 +186,7 @@ Snapshot collect(const CompleteState& original,const Digest& target,const Read& 
 inline std::optional<Captured> capture_original(std::wstring_view pinned_owner){
     const uint64_t begin=GetTickCount64();
     if(!profile_gate(pinned_owner))return {};
-    auto ordinary=readComplete();if(!ordinary||!testOrigin(*ordinary))return {};
+    auto ordinary=readComplete();if(!ordinary||!admissible_origin(*ordinary))return {};
     auto raw=raw_read_only();
     if(!raw||!sameComplete(*ordinary,raw->state)||!nonzero(raw->target)||!profile_gate(pinned_owner))return {};
     const uint64_t end=GetTickCount64();

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-param([switch]$WithPinnedReleaseKey,[switch]$MediaAudit)
+param([switch]$WithPinnedReleaseKey,[switch]$MediaAudit,[switch]$Cb1Master=(!$MediaAudit))
 $ErrorActionPreference='Stop'
 if ($WithPinnedReleaseKey -and $MediaAudit) { throw 'Audit cannot publish' }; $outName=if($MediaAudit){'yu-tvled-p1-media-audit.exe'}else{'yu-tvled-p1-trial.exe'}
 $r=(Resolve-Path "$PSScriptRoot/../../../..").Path;$t="$r/mpv-layered-guard/test"
@@ -15,6 +15,13 @@ if($pre.schema -ne 1 -or $pre.target -ne 'win64-p1-tvled-00800'){throw 'wrong P1
 foreach($inputFile in $pre.inputs.PSObject.Properties){
  if([IO.Path]::GetFileName($inputFile.Name) -ne $inputFile.Name){throw 'non-canonical input path'}
  if((Get-FileHash -LiteralPath (Join-Path $q $inputFile.Name) -Algorithm SHA256).Hash -ne $inputFile.Value){throw "P1 prerequisite mismatch: $($inputFile.Name)"}
+}
+$masterFlags=@()
+if($Cb1Master){
+ if($MediaAudit){throw 'Master requires the joint owner'}
+ if(!$WithPinnedReleaseKey){$outName='master/yu-tvled-p1-master-audit.exe'}
+ & "$t/build-windows-tvled-v8-renderer.ps1" -WorkspaceRoot $r -Gcc C:/msys64/ucrt64/bin/gcc.exe -P1Master -RunContracts
+ $masterFlags=@('/DYU_P1_CB1_MASTER=1')
 }
 $save=$env:Path,$env:LIB,$env:INCLUDE,$env:TEMP,$env:TMP
 try{
@@ -32,10 +39,10 @@ if($LASTEXITCODE){throw 'entry gate compile'}
 & "$q/p1-trial-entry-gate-test.exe"
 if($LASTEXITCODE){throw 'entry gate checks'}
 $releaseCflags=@();if($WithPinnedReleaseKey){if(!(Test-Path -LiteralPath "$q/p1-trial-p256-public.inc")){throw "missing P1 public build anchor"};$releaseCflags=@("/DYU_P1_PINNED_RELEASE=1")}
-& cl @releaseCflags /nologo /utf-8 /O2 /MD /Gy /std:c++20 /EHsc /DNOMINMAX /D_WIN32_WINNT=0x0A00 "/I$PSScriptRoot" "/I$t" "/I$q" "/I$sdk/include" "/I$r/deps/ucrt64/include/libbluray" "/I$k/carrier/include" "/I$k/upstream/xbmc/cores/VideoPlayer/VideoRenderers/windows/dolby" "/I$k/upstream/xbmc/rendering/dx" /c /Fop1-trial-cli.obj "$PSScriptRoot/p1-trial-cli.cpp"
+& cl @masterFlags @releaseCflags /nologo /utf-8 /O2 /MD /Gy /std:c++20 /EHsc /DNOMINMAX /D_WIN32_WINNT=0x0A00 "/I$PSScriptRoot" "/I$t" "/I$q" "/I$sdk/include" "/I$r/deps/ucrt64/include/libbluray" "/I$k/carrier/include" "/I$k/upstream/xbmc/cores/VideoPlayer/VideoRenderers/windows/dolby" "/I$k/upstream/xbmc/rendering/dx" /c /Fop1-trial-cli.obj "$PSScriptRoot/p1-trial-cli.cpp"
 if($LASTEXITCODE){throw 'joint C++ compile'}
- $cc=@('/nologo','/utf-8','/std:c++20','/EHsc','/Gy','/MD','/O2','/DNOMINMAX','/DWIN32_LEAN_AND_MEAN','/D_WIN32_WINNT=0x0A00','/DHAVE_NVAPI=1','/DKODI_EXACT_SAMPLE_LIVE=0','/DKODI_TEST_RATE_2997=0','/DKODI_TEST_HDR_WCG_EXPECT=0','/DYU_V9_STREAM15=1','/DYU_P1_EXPLICIT_TRIAL_CANDIDATE=1',"/I$q","/I$PSScriptRoot","/I$r/mpv-layered-guard/test","/I$r/qa/win-dv-sony-hdr-sdk/include","/I$r/deps/ucrt64/include/libbluray","/I$r/qa/nvapi-official","/I$k/carrier/include","/I$k/carrier/tests","/I$k/upstream/xbmc/rendering/dx","/I$k/upstream/xbmc/cores/VideoPlayer/VideoRenderers/windows/dolby")
- & cl @cc /c /Fop1-trial-real-owner.obj "$PSScriptRoot/p1-native-observer-bridge.cpp"
+ $cc=@('/nologo','/utf-8','/std:c++20','/EHsc','/Gy','/MD','/O2','/DNOMINMAX','/DWIN32_LEAN_AND_MEAN','/D_WIN32_WINNT=0x0A00','/DHAVE_NVAPI=1','/DKODI_EXACT_SAMPLE_LIVE=0','/DKODI_TEST_RATE_2997=0','/DKODI_TEST_HDR_WCG_EXPECT=-1','/DYU_V9_STREAM15=1','/DYU_P1_EXPLICIT_TRIAL_CANDIDATE=1',"/I$q","/I$PSScriptRoot","/I$r/mpv-layered-guard/test","/I$r/qa/win-dv-sony-hdr-sdk/include","/I$r/deps/ucrt64/include/libbluray","/I$r/qa/nvapi-official","/I$k/carrier/include","/I$k/carrier/tests","/I$k/upstream/xbmc/rendering/dx","/I$k/upstream/xbmc/cores/VideoPlayer/VideoRenderers/windows/dolby")
+ & cl @masterFlags @cc /c /Fop1-trial-real-owner.obj "$PSScriptRoot/p1-native-observer-bridge.cpp"
  if($LASTEXITCODE){throw 'strict observer+actual owner integration failed compilation'}
  & lib.exe /nologo /machine:x64 "/def:$PSScriptRoot/p1-shadow-audio.def" /out:p1-trial-audio.lib
 if($LASTEXITCODE){throw 'unique name import library'}

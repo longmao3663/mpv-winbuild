@@ -3,7 +3,7 @@
 #include <cstdint>
 namespace p1entry {
 enum class Phase:uint8_t{idle,preparing,ready_sdr,await_tag,active,stopping};
-enum class Proof:uint8_t{origin,ready_sdr,tagged,unknown};
+enum class Proof:uint8_t{origin,ready_sdr,tagged,unknown,expired_ready};
 enum class Edge:uint8_t{intent,prepare,ready,enable_attempt,tagged,stop};
 // The physical implementation of Ops must convert only role-authenticated,
 // target-bound, fresh hardware samples to Proof. No callback can issue consent;
@@ -67,7 +67,7 @@ public:
     if(proof==Proof::tagged){if(!ok(o)||!o.record(Edge::tagged))return fail(o);state_=Phase::active;return true;}
     // ready_sdr may persist during the short driver transition. Unknown,
     // identity loss, mode7 on ordinary timing or an SDR-only report never work.
-    if(proof!=Proof::ready_sdr||!o.wait_for_next_sample())return fail(o);
+    if((proof!=Proof::ready_sdr&&proof!=Proof::expired_ready)||!o.wait_for_next_sample())return fail(o);
    }return fail(o);
   }catch(...){return fail(o);}
  }

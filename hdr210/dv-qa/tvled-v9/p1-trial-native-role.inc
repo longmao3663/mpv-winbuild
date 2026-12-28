@@ -64,7 +64,16 @@ public:
  }catch(...){return false;}}
  std::optional<nt::WorkSample> sample(const nt::Context& c,nt::Cmd cmd,sv::Purpose why)noexcept override{try{
   if(why==sv::Purpose::renew){if(stopped||c.cancelled())return {};if(role==1||role==3)return p1proc::health(c);
-   auto reading=p1kodi_get::classify_hdr_origin();auto ph=p1receipt::phase(reading.phase);
+   // RELEASE has already adopted the signed owner proposal and independent
+   // observer COMMIT. Acknowledge this exact proof without racing a second
+   // GPU query against the newly authorized PrepareColour/Enable.
+   if(role==0&&cmd==nt::Cmd::release){
+     const auto* p=c.phase_proof();const auto now=GetTickCount64();
+     if(!p||!p->matches(now,p1receipt::phase(local.phase),uint64_t(p1receipt::phase(local.phase)),
+                        key.target,local.reading.state))return {};
+     return nt::WorkSample{local.reading.state,now,true};
+   }
+   auto reading=p1kodi_get::classify_hdr_origin(&key.nonce);auto ph=p1receipt::phase(reading.phase);
    if(ph==nt::DisplayPhase::unknown||reading.reading.target!=key.target)return {};
    if(!role)local=reading;
    return nt::WorkSample{reading.reading.state,reading.reading.begin,true,ph,key.target,uint64_t(ph)};
@@ -72,12 +81,17 @@ public:
   auto until=c.recovery_deadline();if(!stopped||!until||GetTickCount64()>=until)return {};
   if(!role&&cmd==nt::Cmd::claim){
    // STOP may interrupt PrepareColour before HDR OFF. Only the original
-   // authenticated owner can claim rollback of these two exact intermediates.
+   // authenticated owner can claim rollback of the exact preparation and timing-only intermediates.
    // No renew, entry proof or final receipt ever accepts either state.
-   auto actual=p1kodi_get::classify_hdr_origin();
-   if(actual.phase==p1kodi_get::Observed::unknown){
-     auto intermediate=p1kodi_get::known_prepare_only(&actual.reading);
-     if(intermediate==p1kodi_get::PrepTransient::unknown)return {};
+   // STOP may arrive in a blocking timing change. Wait briefly for the
+   // original connector to settle. Only GET is retried, never a SET.
+   const auto settle_until=(std::min)(until,GetTickCount64()+1500);
+   p1kodi_get::Observation actual{};
+   for(;;){
+     actual=p1kodi_get::classify_hdr_origin();
+     if(actual.phase!=p1kodi_get::Observed::unknown||
+        p1kodi_get::known_prepare_only(&actual.reading)!=p1kodi_get::PrepTransient::unknown)break;
+     if(GetTickCount64()>=settle_until||WaitForSingleObject(parent,25)!=WAIT_TIMEOUT)return {};
    }
    if(actual.reading.target!=key.target||GetTickCount64()>=until)return {};
    claim=true;recovery_end=until;auto ph=p1receipt::phase(actual.phase);

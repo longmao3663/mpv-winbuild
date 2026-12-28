@@ -9,14 +9,65 @@
 #include "p1-supervisor-native-transport.h"
 #include <cstdio>
 #include <cwchar>
+#if defined(YU_P1_CB1_MASTER) && !defined(YU_P1_PINNED_RELEASE)
+#include "p1-title-test.inc"
+static int audit_master(){
+ candidate_pin::Guard sdk;if(!sdk.verify(true,false))return 66;
+ Microsoft::WRL::ComPtr<ID3D11Device> device;
+ if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+     nullptr,0,D3D11_SDK_VERSION,&device,nullptr,nullptr)))return 67;
+ for(unsigned epoch=1;epoch<=2;epoch++){
+  P1MasterGpu master;
+  if(!master.open(device.Get(),epoch)){printf("master open error %lu\n",GetLastError());return 68;}
+  p1_video_request req{R"(D:\tvled-workspace\br_dev_dv\qa\v9-core15\master\fel23976.mp4)",device.Get(),
+      epoch==1?0:83000,epoch,10000,&master,[](void*)->int{return P1_CONTINUE;},
+      [](void* opaque,unsigned e,AVFrame* b,AVFrame* el,int64_t us,int64_t)->int{
+       auto& gpu=*static_cast<P1MasterGpu*>(opaque);
+       auto start=GetTickCount64();
+       auto t=gpu.render(e,b,el,us,[]{return true;});
+       if(!t||gpu.commit(e+1,us)){puts("master render/epoch failed");return P1_SINK_ERROR;}
+       D3D11_TEXTURE2D_DESC desc{};t->GetDesc(&desc);
+       if(desc.Width!=3840||desc.Height!=2160||desc.Format!=DXGI_FORMAT_B8G8R8A8_UNORM||
+          !(desc.BindFlags&D3D11_BIND_RENDER_TARGET)||!gpu.commit(e,us)){printf("commit/descriptor failed %u %u %u %u\n",desc.Width,desc.Height,unsigned(desc.Format),desc.BindFlags);return P1_SINK_ERROR;}
+       printf("epoch=%u pts=%lld DM=%u render_ms=%llu\n",e,us,gpu.packets,GetTickCount64()-start);
+       return P1_CONTINUE;
+      }};
+  p1_video_receipt r{};auto status=p1_video_run(&req,&r);
+  printf("offline status=%d line=%d pairs=%llu physical=false\n",int(status),r.line,r.pairs);
+  if(status!=P1_EOF||r.pairs!=(epoch==1?6:4))return 69;
+ }
+ return 0;
+}
+#endif
 int run_explicit_p1_role(int,wchar_t**);
+int run_kodi_exit_helper(int,wchar_t**)noexcept;
 int wmain(int argc,wchar_t** v){
+ // Same early dispatch as xbmc/platform/win32/WinMain.cpp. No normal
+ // player, renderer or playback IPC is initialized in either Kodi helper.
+ if(argc>1&&!wcscmp(v[1],L"--dv-exit-helper")){
+#ifdef YU_P1_PINNED_RELEASE
+  return run_kodi_exit_helper(argc,v);
+#else
+  return 64;
+#endif
+ }
+#if defined(YU_P1_CB1_MASTER) && !defined(YU_P1_PINNED_RELEASE)
+ if(argc==2&&!wcscmp(v[1],L"--p1-title-offscreen"))return audit_title();
+ if(argc==4&&!wcscmp(v[1],L"--p1-disc-offscreen"))return audit_disc(v[2],v[3]);
+ if(argc==2&&!wcscmp(v[1],L"--p1-master-offscreen"))return audit_master();
+ if(argc==2&&!wcscmp(v[1],L"--p1-display-audit")){
+  p1kodi_get::Reading live{};bool ok=p1kodi_get::start(live);
+  p1kodi_get::describe_display();
+  printf("baseline=%d pending=%d setters=0\n",int(ok),int(p1trial::unresolved_playback_journal(live.target,live.state)));
+  return ok?0:65;
+ }
+#endif
  if(argc>1&&!wcscmp(v[1],L"--p1-app-preflight-role-v1"))return p1preflight::role_entry(argc,v);
  if(argc==6&&!wcscmp(v[1],L"--p1-app-preflight-session-v2")){
   auto media=p1app::make_media(p1app::utf8(v[2]),p1app::utf8(v[3]),p1app::utf8(v[4]));if(!media)return 64;
   auto verified=p1releaseauth::verify(false);if(!verified){puts("{\"healthy\":false,\"reason\":\"signed_release_invalid\",\"physical_admission\":false,\"setters\":0}");return 65;}
   if(!p1releaseauth::bind_leaf(*verified,v[5])){
-    puts(p1trial::unresolved_playback_journal()?"{\"healthy\":false,\"reason\":\"pending_journal\",\"physical_admission\":false,\"setters\":0}":"{\"healthy\":false,\"reason\":\"session_folder_invalid\",\"physical_admission\":false,\"setters\":0}");return 65;
+    puts("{\"healthy\":false,\"reason\":\"session_folder_invalid\",\"physical_admission\":false,\"setters\":0}");return 65;
   }
   return p1preflight::serve(verified->pins,*media);
  }
@@ -59,7 +110,7 @@ int wmain(int argc,wchar_t** v){
  }
  if(argc>1&&(!wcscmp(v[1],L"--p1-native-shadow-role")||!wcscmp(v[1],L"--p1-native-trial-role")))return run_explicit_p1_role(argc,v);
  if(argc==2&&!wcscmp(v[1],L"--p1-trial-describe-json")){
-  puts("{\"schema\":1,\"kind\":\"p1-optical-trial\",\"default_armed\":false,\"play_from_cli\":false,\"physical_admission\":false,\"source_contract\":\"local-p7-fel-v2\",\"limit_seconds\":21600,\"baseline\":\"hdr10-ycbcr422-limited-12\",\"requires_new_leaf\":true,\"requires_real_sink\":true,\"actual_hdmi_verified\":false}");
+  puts("{\"schema\":1,\"kind\":\"p1-optical-trial\",\"default_armed\":false,\"play_from_cli\":false,\"physical_admission\":false,\"source_contract\":\"local-p7-fel-v2\",\"limit_seconds\":21600,\"baseline\":\"hdr10-ycbcr422-limited-12-or-sdr-rgb-full-8\",\"requires_new_leaf\":true,\"requires_real_sink\":true,\"actual_hdmi_verified\":false}");
   return 0;
  }
  if(argc==2&&!wcscmp(v[1],L"--p1-trial-preflight-json")){

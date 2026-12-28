@@ -23,6 +23,19 @@ struct Op{
 int main(){
  int tests=0,tex=3;auto check=[&](bool v){++tests;if(!v)throw tests;};
  try{
+ {using namespace p1trial;using V=p1kodi_get::Observed;using I=p1kodi_get::PrepTransient;
+  check(renewal_due(100,100,3100)==Next::wait_without_renew);
+  check(renewal_due(100,349,3100)==Next::wait_without_renew);
+  check(renewal_due(100,350,3100)==Next::cycle);
+  check(renewal_due(100,99,3100)==Next::stop);
+  check(renewal_due(100,3100,3100)==Next::stop);
+  for(int i=0;i<6;i++){
+   Settle s;check(s.observe(200,3200,true,false,V::ready_sdr,I::unknown)==Next::cycle);
+   check(s.observe(500,3200,true,false,V::unknown,I::tagged_sdr,i!=1)==(i==1?Next::stop:Next::wait_without_renew));
+   check(s.observe(i==2?2500:700,i==3?700:3200,true,i==4,
+       i==2?V::unknown:i==5?V::ready_sdr:V::tagged_carrier,i==2?I::tagged_sdr:I::unknown,true)==
+       (i==0?Next::cycle:Next::stop));
+  }}
  {Op o;Gate g;check(!g.permit_movie(o));check(g.arm(o));check(!g.arm(o));check(!g.permit_movie(o));check(g.begin(o,&tex));
   check(!g.begin(o,&tex));check(!g.permit_movie(o));check(o.prime==1);check(g.await_tag(o));check(g.permit_movie(o));
   o.t+=20000;check(g.permit_movie(o));o.p=Proof::ready_sdr;check(!g.permit_movie(o));check(o.stops==1);g.stop(o);check(o.stops==1);}
@@ -37,6 +50,8 @@ int main(){
  for(int i=0;i<9;++i){Op o;Gate g;check(g.arm(o));int *t=&tex;switch(i){case 0:t=nullptr;break;case 1:o.device=false;break;case 2:o.prep_ok=false;break;case 3:o.simulate_drift=true;break;
  case 4:o.deny=int(Edge::prepare);break;case 5:o.deny=int(Edge::ready);break;case 6:o.deny=int(Edge::enable_attempt);break;case 7:o.prime_ok=false;break;case 8:o.interrupted=true;break;}
  check(!g.begin(o,t));check(o.stops==1&&!g.permit_movie(o));}
+ {Op o;Gate g;check(g.arm(o)&&g.begin(o,&tex));o.p=Proof::expired_ready;check(g.await_tag(o)&&o.waits==2);}
+ {Op o;Gate g;check(g.arm(o)&&g.begin(o,&tex));o.p=Proof::expired_ready;o.set_tag_after=0;check(!g.await_tag(o));}
  for(int i=0;i<8;++i){Op o;Gate g;check(g.arm(o)&&g.begin(o,&tex));switch(i){case 0:o.p=Proof::unknown;break;case 1:o.p=Proof::origin;break;case 2:o.grant=false;break;case 3:o.set_tag_after=0;break;
  case 4:o.wait_ok=false;break;case 5:o.set_tag_after=0;o.frozen=true;break;case 6:o.stale_clock=true;break;case 7:o.deny=int(Edge::tagged);break;}
  check(!g.await_tag(o));check(o.stops==1&&!g.permit_movie(o)&&o.prime==1);}
@@ -77,7 +92,16 @@ int main(){
  uint32_t pid=70;for(auto a:{&valid.owner,&valid.controller,&valid.observer,&valid.watchdog}){a->pid=++pid;a->session=1;a->birth=1;a->image[0]=1;}
  valid.start_ms=100;valid.hard_until=valid.start_ms+sv::max_session_ms;sv::Digest cohort{};cohort[0]=1;check(p1trial::first_scope(valid,cohort,100));
  check(!p1trial::first_scope(valid,cohort,99));check(p1trial::first_scope(valid,cohort,60101));check(!p1trial::first_scope(valid,cohort,valid.hard_until));
- auto bytes=p1trial::record(valid,cohort);++valid.owner.birth;check(bytes!=p1trial::record(valid,cohort));--valid.owner.birth;
+ auto bytes=p1trial::record(valid,cohort);
+ std::array<uint8_t,400> prior{};check(bytes.size()==prior.size());std::copy(bytes.begin(),bytes.end(),prior.begin());
+ const auto leaf=L"p1-hdmi-"+p1trial::nonce_hex(valid.key.nonce);
+ check(p1trial::matches_history(prior,leaf,valid.key.target,valid.key.baseline));
+ for(int pos:{0,8,32,64}){prior[pos]^=1;check(!p1trial::matches_history(prior,leaf,valid.key.target,valid.key.baseline));prior[pos]^=1;}
+ check(!p1trial::matches_history(prior,leaf,valid.key.baseline,valid.key.target));
+ check(p1trial::matches_history(prior,leaf,valid.key.baseline,valid.key.target,true));
+ check(!p1trial::matches_history(prior,leaf,none,valid.key.target,true));
+ for(int pos:{0,8,32,64}){auto broken=prior;broken[pos]=0;check(!p1trial::matches_history(broken,leaf,valid.key.target,valid.key.baseline,true));}
+ ++valid.owner.birth;check(bytes!=p1trial::record(valid,cohort));--valid.owner.birth;
  ++valid.hard_until;check(!p1trial::first_scope(valid,cohort,100));check(bytes!=p1trial::record(valid,cohort));
  check(!p1trial::verify_consumed(files,good,valid,cohort,100,valid.owner));} printf("P1 entry gate: %d assertions; original black pre-roll permitted, movie Present1/audio remain closed until independent tagged proof, physical=0\n",tests);return 0;
  }catch(...){fprintf(stderr,"entry gate failed %d\n",tests);return 1;}

@@ -29,7 +29,9 @@ struct Key {
 };
 constexpr uint64_t prepare_ms=12000;
 constexpr uint64_t ttl_ms=3000, min_renew_ms=250, max_sample_age_ms=1000, bootstrap_ms=5000,
-                   recovery_ms=8000, max_session_ms=6*60*60*1000ULL,
+                   // STOP only. Allow Kodi's helper wait, timing revert, the
+                   // HDR/WCG waits and both readback pairs under ONE deadline.
+                   recovery_ms=20000, max_session_ms=6*60*60*1000ULL,
                    max_clock=(std::numeric_limits<uint64_t>::max()>>8)-max_session_ms-recovery_ms;
 struct Binding {
     Key key;
@@ -363,6 +365,7 @@ public:
     void finish_unknown(uint64_t now)noexcept {
         if(phase_.load()==Phase::stopping&&stop_.load())unknown(now);
     }
+    uint64_t last_commit_for_transport()const noexcept{return last_commit_;} // coordinator only
     uint64_t seq_for_transport()const noexcept{return seq_;} // coordinator only
     uint64_t until_for_transport()const noexcept{return until_.load();}
     bool physically_confirmed()const noexcept{return false;}

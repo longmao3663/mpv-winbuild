@@ -5,6 +5,9 @@
 #include <filesystem>
 #include <sstream>
 #include <set>
+#ifdef YU_P1_CB1_MASTER
+#include "candidate-pin.h"
+#endif
 namespace p1releaseauth {
 namespace fs=std::filesystem;
 using Digest=p1app::Digest;using H=p1app::Handle;
@@ -42,12 +45,12 @@ inline bool relative_code(std::string v){
 inline std::string lower_ascii(std::string v){for(auto&c:v)if(c>='A'&&c<='Z')c=char(c-'A'+'a');return v;}
 struct Verified {p1app::TrustedPins pins{};std::vector<H> held;size_t code_count{};};
 inline bool bind_leaf(Verified& v,std::wstring_view requested){
- std::wstring leaf(requested);if(!p1trial::leaf_ok(leaf)||p1trial::unresolved_playback_journal())return false;
+ std::wstring leaf(requested);if(!p1trial::leaf_ok(leaf))return false;
  auto path=fs::path(p1trial::approved_root)/leaf;
  H dir(CreateFileW(path.c_str(),FILE_LIST_DIRECTORY|FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,
  OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
  if(!dir.ok()||!p1trial::valid_path_handle(dir.h,path.wstring())||!p1trial::empty(path.wstring()))return false;
- v.pins.leaf.assign(leaf.begin(),leaf.end());return true;
+ v.pins.leaf=p1app::utf8(leaf);return true;
 }
 inline std::optional<Verified> verify(bool need_leaf,bool check_staged_only=false,std::wstring_view requested_leaf={})noexcept{try{
  if(check_staged_only&&need_leaf)return {};
@@ -67,6 +70,15 @@ inline std::optional<Verified> verify(bool need_leaf,bool check_staged_only=fals
   field("endpoint_policy=")!="same-sony-exact-active-recheck")return {};
  auto lock=[&](const fs::path& p,const Digest& digest){fs::path normalized=p;normalized.make_preferred();auto h=p1app::lock_image(normalized.wstring(),digest);if(!h.ok())return false;v.held.emplace_back(std::move(h));return true;};
  if(!lock(app,v.pins.app)||!lock(v.pins.candidate_path,v.pins.candidate)||!lock(folder/L"candidate-pins.inc",sdk)||!lock(folder/L"libmpv-p1-audio.dll",audio))return {};
+#ifdef YU_P1_CB1_MASTER
+ Digest engine{},placebo{};
+ constexpr candidate_pin::FilePin modules[]={
+#include "master/p1-master-pins.inc"
+ };
+ if(!unhex(field("cb1_master="),engine)||!unhex(field("cb1_placebo="),placebo)||
+    hex(engine)!=modules[1].sha||hex(placebo)!=modules[0].sha||
+    !lock(modules[1].name,engine)||!lock(modules[0].name,placebo))return {};
+#endif
  std::set<std::string> signed_files;std::string line;
  while(std::getline(text,line)){
   if(line.size()<67||line[64]!=' '||signed_files.size()>=512)return {};Digest d{};auto name=line.substr(65);

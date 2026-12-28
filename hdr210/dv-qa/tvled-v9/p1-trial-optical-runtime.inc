@@ -36,7 +36,7 @@ inline TrialOutcome run_original(const nt::Context& c,const p1trial::Manifest& m
     WaitForSingleObject(ch.urgent_wait,0)==WAIT_TIMEOUT&&WaitForSingleObject(c.parent,0)==WAIT_TIMEOUT;};
  if(c.index||!c.trial_manifest||c.trial_manifest->mac!=manifest.mac||!manifest.valid(GetTickCount64())||
    !ch.valid()||b.owner!=c.self||b.key!=c.key||!safe()||released.read(GetTickCount64())!=p1entry::Proof::origin||
-   !testOrigin(initial)||!normalHDR(initial)||!verify_consumed(folder,leaf,b,co,GetTickCount64(),c.self))return result;
+   !tvled_p1::supervision::observer::admissible_origin(initial)||!verify_consumed(folder,leaf,b,co,GetTickCount64(),c.self))return result;
  try{
   candidate_pin::Guard sdk;UniqueAudioRuntime pins;if(!sdk.verify(true,false)||!pins.load())return result;
 // Keep the libbluray object identity fixed before the first delayed import.
@@ -53,7 +53,7 @@ inline TrialOutcome run_original(const nt::Context& c,const p1trial::Manifest& m
   // Retain the resolved movie and title file locks for the entire session.
   const auto path=source->file,endpoint=manifest.endpoint_id();
   if(!safe())return result;
-  au::Session audio;if(!audio.open(path,au::Sink::Wasapi,au::FormatPolicy::PreferEncoded,endpoint))return result;
+  au::Session audio;if(!audio.open(source->audio_path(),au::Sink::Wasapi,au::FormatPolicy::PreferEncoded,endpoint))return result;
   const auto audio_deadline=(std::min)(b.hard_until,GetTickCount64()+10000);
   while(!audio.loaded()&&safe()&&GetTickCount64()<audio_deadline&&audio.poll()!=au::Phase::Failed)Sleep(2);
   if(!audio.loaded()||!safe())return result;auto tracks=audio.tracks();
@@ -65,7 +65,7 @@ inline TrialOutcome run_original(const nt::Context& c,const p1trial::Manifest& m
   fixedhost::dataPath=std::filesystem::path(approved_root)/leaf;
   if(!fixedhost::openEvidence(L"p1-owner")||!fixedhost::note(std::format("P1 selected source matched, paused WASAPI verified codec={} format={} encoded={}",it->codec,audio.output().format,audio.output().encoded_unchanged))||!safe())return result;
   auto snapshot=readComplete();if(!snapshot||!sameComplete(*snapshot,initial)||
-    !v9fixed::permit(testOrigin(initial),fixedLink(initial),drsProbe(true),false))return result;
+    !v9fixed::permit(tvled_p1::supervision::observer::admissible_origin(initial),fixedLink(initial),drsProbe(true),false))return result;
   ::Lease markers{DWORD(manifest.issuer.pid),initial.nv.id,b.hard_until,nonce_hex(b.key.nonce),false};
   if(!saveHdrStart(initial)||!saveBaseline(initial.nv)||!saveLease(markers)||!saveOwner(markers))return result;
   DX::DeviceResources res;
@@ -79,6 +79,10 @@ inline TrialOutcome run_original(const nt::Context& c,const p1trial::Manifest& m
    fixedhost::note(std::format("P1 window live={} focus={} clear={}",safe(),windowGate(),clean_z_order(fixedhost::window)));
    return result;
   }
+  // Kodi's own helper and partner inherit the original host session token.
+  // They must still pass the frozen host's live process and lease checks.
+  if(!SetEnvironmentVariableW(L"KODI_EXACT_SAMPLE_TOKEN",markers.token.c_str()))return result;
+  struct ClearToken{~ClearToken(){SetEnvironmentVariableW(L"KODI_EXACT_SAMPLE_TOKEN",nullptr);}} clear_token;
   volatile LONG local_fault=0; // guardian receives independently retained fault event; reason is not claimed cross-process
   p1owner::EmergencyChannel emergency{&local_fault,ch.fault_set,GetCurrentProcessId()};
   p1owner::Contained<DX::CDolbyVisionOutput> container(emergency);auto* dv=container.create();if(!dv)return result;
@@ -88,7 +92,7 @@ inline TrialOutcome run_original(const nt::Context& c,const p1trial::Manifest& m
   // No production geometry override and no synthetic first image.
   p1film::Totals stats{};
   const bool keys_ready=owner.install_keys(confirmed_shortcuts);
-  bool ok=keys_ready&&owner.run(path,0,stats);
+  bool ok=keys_ready&&owner.run(path,0,stats,source->title?&*source->title:nullptr);
   fixedhost::note(std::format("P1 owner keys={} run={} frames={} epochs={} gate_started={}",keys_ready,ok,stats.sent,stats.epochs,owner.prepare_or_mutate_started()));
   owner.remove_keys();owner.post_priority_stop();handshake.request_stop();
   result.frames=stats.sent;result.epochs=stats.epochs;result.tried=owner.attempted_dv();

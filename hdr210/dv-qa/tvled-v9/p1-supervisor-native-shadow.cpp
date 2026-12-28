@@ -25,6 +25,7 @@ public:
     }
     bool committed(const nt::Context& ctx)noexcept override{
         if(stage_==closing||stage_==restored||ctx.cancelled())return false;
+        if(ctx.key.run==26&&ctx.index==0&&grants_==1)return false;
         if((ctx.key.run==4&&ctx.index==2)||(ctx.key.run==5&&ctx.index==3&&grants_==1))
             return false; // another role failed COMMIT: never release owner
         if(ctx.index==0){
@@ -65,8 +66,16 @@ public:
         CloseHandle(f);return ok;
     }
     std::optional<nt::WorkSample> sample(const nt::Context& ctx,nt::Cmd cmd,Purpose purpose)noexcept override{
-        // Scenario 3 deliberately loses the owner at next real challenge.
-        if(ctx.key.run==3&&ctx.index==0&&grants_==1&&cmd==nt::Cmd::challenge)return {};
+        if(grants_==1&&cmd==nt::Cmd::challenge){
+            if(ctx.key.run==21&&ctx.index==0)SetEvent(ctx.stop);
+            if(ctx.key.run==22&&ctx.index==0)Sleep(950);
+            if(ctx.key.run==23&&ctx.index==2)Sleep(950);
+        }
+        // A dead process and a failed sample must have different outcomes.
+        if(grants_==1&&cmd==nt::Cmd::challenge){
+            if(ctx.key.run==3&&ctx.index==0)ExitProcess(71);
+            if((ctx.key.run==24&&ctx.index==0)||(ctx.key.run==25&&ctx.index==2))return {};
+        }
         if(purpose==Purpose::renew){
             if(ctx.cancelled()||(stage_!=boot&&stage_!=active))return {};
             // Boot/challenge receipts independently see initial fixture state.
@@ -89,7 +98,8 @@ public:
             return nt::WorkSample{digest(3),GetTickCount64(),true};
         if(cmd==nt::Cmd::recover&&stage_==closing&&!restore_count_){
             if(ctx.index==0&&ctx.key.run==15)Sleep(2200);
-            if(ctx.index==0&&ctx.key.run==19)Sleep(8500);
+            if(ctx.index==0&&ctx.key.run==19)Sleep(DWORD(recovery_ms+250));
+            if(ctx.index==0&&ctx.key.run==27)Sleep(8500);
             ++restore_count_;stage_=restored;
             auto observed=digest(ctx.index==2&&ctx.key.run==16?3:1);
             return nt::WorkSample{observed,GetTickCount64(),true,nt::DisplayPhase::origin,ctx.key.target,1};
@@ -145,7 +155,8 @@ static bool recovery_proof_checks(){
     p.observer={{k,b,Role::observer,Purpose::restore,7,4000,1200,sw,true,k.baseline,{}},{nt::DisplayPhase::origin,k.target,1}};
     const auto key1=tag(21),key2=tag(22),issuer=tag(23);
     CHECK(nt::seal_receipt(p.owner,key1,nt::Cmd::recover));CHECK(nt::seal_receipt(p.observer,key2,nt::Cmd::recover));
-    CHECK(nt::absolute_recovery_until(sw,1300)==9000);CHECK(!nt::absolute_recovery_until(sw,9000));CHECK(!nt::absolute_recovery_until(sw,999));
+    CHECK(nt::absolute_recovery_until(sw,1300)==1000+recovery_ms);
+    CHECK(!nt::absolute_recovery_until(sw,1000+recovery_ms));CHECK(!nt::absolute_recovery_until(sw,999));
     CHECK(p.coherent(k,7,4000,sw,1300));CHECK(p.matches(1300,k.target,k.baseline,sw));
     CHECK(!p.coherent(k,6,4000,sw,1300));CHECK(!p.coherent(k,7,4000,sw+1,1300));CHECK(!p.coherent(k,7,4000,sw,2201));
     auto bad=p;bad.observer.phase.target=tag(20);CHECK(!bad.coherent(k,7,4000,sw,1300));bad=p;bad.observer={};CHECK(!bad.coherent(k,7,4000,sw,1300));
@@ -176,10 +187,10 @@ static bool run(unsigned run){
     CHECK(group.cycle(lease,true));
     CHECK(!group.cancelled(lease));CHECK(group.current_public_state(lease).admitted);CHECK(released(1));
     Sleep(300);
-    if(run==3||run==5||run==10){
+    if(run==3||run==5||run==10||(run>=21&&run<=26)){
         CHECK(!group.cycle(lease,false));CHECK(lease.cancelled(clk.now_ms()));CHECK(group.cancelled(lease));CHECK(!released(2));
         if(run==3){CHECK(!group.restore(lease));CHECK(lease.phase()==Phase::unknown);} // owner lost, no cross-owner restore
-        else if(run==5){CHECK(group.restore(lease));CHECK(lease.phase()==Phase::exact);CHECK(!released(2));}
+        else if(run==5||run>=21){CHECK(group.restore(lease));CHECK(lease.phase()==Phase::exact);CHECK(!released(2));}
         else {group.restore(lease);CHECK(group.cancelled(lease));CHECK(!released(2));} // same old owner cleanup even if proposal never released
     }else{
         CHECK(group.cycle(lease,false));
@@ -214,7 +225,7 @@ int wmain(int argc,wchar_t** argv){
     if(argc!=2||wcscmp(argv[1],L"--self-test"))return 64;
     static_assert(!nt::physical_authority);
     if(!phase_proof_checks()||!recovery_proof_checks())return 1;
-    for(unsigned i=1;i<=20;++i)if(!run(i))return 1;
+    for(unsigned i=1;i<=27;++i)if(!run(i))return 1;
     std::printf("PASS %u real process/lease transport assertions, injected shadow callbacks; no hardware access.\n",checks);
     return 0;
 }

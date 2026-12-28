@@ -24,7 +24,10 @@ namespace sv=tvled_p1::supervision;
 namespace old=tvled_v8::p6_owner_session;
 using p1app::Digest;using p1app::Nonce;
 using Actor=sv::Actor;
-constexpr uint64_t request_timeout_ms=8000,idle_limit_ms=180000,startup_limit_ms=30000;
+// Opening the selected MPLS can require reading dozens of distinct M2TS
+// headers. Only that initial load gets a longer budget. Neither of the two
+// target/endpoint challenges may rely on an old sample.
+constexpr uint64_t request_timeout_ms=8000,idle_limit_ms=180000,startup_limit_ms=90000;
 inline constexpr bool physical_authority=false;
 struct Scope {
     Nonce nonce{};Digest candidate{},app{},cohort{};std::array<char,41> leaf{};Actor app_actor{};p1app::Media media{};
@@ -64,13 +67,13 @@ inline std::optional<bool> path_exists_readonly(const std::filesystem::path& p){
     const auto a=GetFileAttributesW(p.c_str());if(a!=INVALID_FILE_ATTRIBUTES)return true;
     const auto e=GetLastError();return e==ERROR_FILE_NOT_FOUND||e==ERROR_PATH_NOT_FOUND?std::optional<bool>(false):std::nullopt;
 }
-inline bool pending_clear(const Scope& scope){
+inline bool pending_clear(const Scope& scope,const p1kodi_get::Reading& live){
     const std::filesystem::path root(LR"(D:\tvled-workspace\br_dev_dv\qa\p1-play-sessions)");
     auto leaf=p1app::get_text(scope.leaf);std::wstring wide(leaf.begin(),leaf.end());auto approved=root/wide;
     p1app::Handle dir(CreateFileW(approved.c_str(),FILE_LIST_DIRECTORY|FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE,
         nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
     return p1trial::leaf_ok(wide)&&dir.ok()&&p1trial::valid_path_handle(dir.h,approved.wstring())&&
-        p1trial::empty(approved.wstring())&&!p1trial::unresolved_playback_journal();
+        p1trial::empty(approved.wstring())&&!p1trial::unresolved_playback_journal(live.target,live.state);
 }
 inline bool owner_idle(){
     for(auto name:{L"Local\\YUPlayer-P1-Kodi-TVLED-OneTrial-v1",L"Local\\KodiExactSingleOwner",
@@ -166,7 +169,6 @@ public:
         if(!q.valid()||!runtime_ready_)return r;
         r.reason=Reason::source;if(!(r.source_ok=source_&&source_->ready()))return r;
         r.media_identity=source_->identity;
-        r.reason=Reason::pending;if(!(r.no_pending=pending_clear(q)))return r;
         r.reason=Reason::owner_busy;if(!(r.idle=owner_idle()))return r;
         r.reason=Reason::display;auto sink=sony_sink();if(!sink)return r;
         r.reason=Reason::endpoint;auto endpoint=audio_endpoint(*sink);if(!endpoint)return r;
@@ -177,7 +179,7 @@ public:
         if(!p1kodi_get::fresh_ordinary(last)||first.target!=last.target||first.state!=last.state)return r;
         auto after=sony_sink();if(!after||*after!=*sink)return r;
         r.reason=Reason::endpoint;auto second=audio_endpoint(*after);if(!second||*second!=*endpoint)return r;
-        r.reason=Reason::pending;if(!pending_clear(q)){r.no_pending=false;return r;}
+        r.reason=Reason::pending;if(!(r.no_pending=pending_clear(q,last)))return r;
         r.reason=Reason::owner_busy;if(!owner_idle()){r.idle=false;return r;}
         r.target=last.target;r.baseline=last.state;r.begin=last.begin;r.end=GetTickCount64();
         r.display_ok=true;r.endpoint_ok=p1app::set_text(r.endpoint,*endpoint)&&

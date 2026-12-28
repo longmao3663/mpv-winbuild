@@ -30,6 +30,10 @@ class OpticalOwner final:public p1film::Host {
     d.AdapterLuid.HighPart==fixedhost::luid.HighPart;
  }
  bool audio_verified()const{
+  // libmpv releases the AO at natural EOF. The Film clock admits a short
+  // video tail only after a verified timestamp in the same generation.
+  // Never require a live WASAPI endpoint after that terminal event.
+  if(first_submitted&&audio.phase()==au::Phase::Eof)return audio.last_audio_before_eof().valid;
   const auto o=audio.output();
 
   return !endpoint.empty()&&o.ao=="wasapi"&&o.endpoint_verified&&o.expected_device_id==endpoint&&
@@ -114,15 +118,17 @@ public:
  void receipt(std::string m)override{if(emit)emit(std::move(m));}
  void post_restore(tvled_p1::End)noexcept override{post_priority_stop();}
  // Called by dedicated owner ONLY after retaining & comparing consumed marker.
- bool run(const std::string& pinned_path,int64_t at,p1film::Totals& totals){
+ bool run(const std::string& pinned_path,int64_t at,p1film::Totals& totals,const p1film::Title* title){
   if(checked||bound_source.empty()||pinned_path!=bound_source||!initial_files()||!pipe||GetFileType(pipe)!=FILE_TYPE_PIPE||
      !emit||!notify||!async_stop_audio||!previous){fixedhost::note("P1 owner binding failed");return false;}
   if(!wait_origin()||!live_private_grant()){fixedhost::note("P1 initial origin unavailable");return false;}
   if(!dev_ok()||!audio_verified()||audio.phase()!=au::Phase::Paused){
    fixedhost::note("P1 initial GPU or audio precondition failed");return false;
   }
-  checked=true;p1film::Film f(*this,res.GetD3DDevice(),audio,duration);const auto ok=f.run_bound(pinned_path,at,p1film::Target::physical);
-  if(!ok)fixedhost::note("P1 decoder stopped: "+f.error());
+  checked=true;p1film::Film f(*this,res.GetD3DDevice(),audio,duration,title);const auto ok=f.run_bound(pinned_path,at,p1film::Target::physical);
+  if(!ok)fixedhost::note(std::format("P1 playback stopped reason={} video={} audio={}",int(f.ended_by()),f.error(),audio.error()));
+  fixedhost::note(std::format("P1 film sent={} peak_av_us={} tail={} epochs={}",
+     f.totals().sent,f.totals().peak_error_us,f.totals().tail_frames,f.totals().epochs));
   totals=f.totals();session_=nullptr;remove_keys();return ok;
  }
 };

@@ -65,8 +65,12 @@ inline bool dispatch_shortcut(KeyAction act, Session& s, int64_t pts_us,
     }
     if(state==State::seeking || pts_us<0 || duration_us<=0 || pts_us>=duration_us)return false;
     // Same +/-10s as PlayerScreen. Clamp without signed addition overflow.
+    // OUT is exclusive. Seeking to OUT-1 us rounds to OUT on the MPLS
+    // clock and leaves no frame. Keep one full frame for 23.976 Hz sources.
+    const auto latest=duration_us>42000?duration_us-42000:duration_us-1;
+    if(act==KeyAction::forward&&pts_us>=latest)return true;
     int64_t target=act==KeyAction::back?pts_us-std::min<int64_t>(pts_us,10000000):
-        pts_us+std::min<int64_t>(duration_us-1-pts_us,10000000);
+        pts_us+std::min<int64_t>(latest-pts_us,10000000);
     emit("P1 KEY SEEK "+std::to_string(s.epoch())+" "+std::to_string(target)+"\n");return true;
 }
 // Call ONLY from the carrier HWND's normal WndProc; use default handling for

@@ -96,6 +96,9 @@ static int selftest(){
     REQUIRE(!handle_carrier_key(nullptr,nullptr,WM_KEYDOWN,0x20,0,k,a,0,100,emit));
     REQUIRE(dispatch_shortcut(KeyAction::play,a,0,100,emit) && o.ends_with("P1 KEY PAUSE 1 0\n"));
     REQUIRE(dispatch_shortcut(KeyAction::forward,a,3,100,emit) && o.ends_with("P1 KEY SEEK 1 99\n"));
+    REQUIRE(dispatch_shortcut(KeyAction::forward,a,5000000,12012000,emit) && o.ends_with("P1 KEY SEEK 1 11970000\n"));
+    auto len=o.size();
+    REQUIRE(dispatch_shortcut(KeyAction::forward,a,11970289,12012000,emit)&&o.size()==len);
     REQUIRE(dispatch_shortcut(KeyAction::back,a,10,100,emit) && o.ends_with("P1 KEY SEEK 1 0\n"));
     REQUIRE(!dispatch_shortcut(KeyAction::forward,a,-1,100,emit));
     a.feed("C 1 1 PAUSE 0\nC 2 1 SEEK 3\n");

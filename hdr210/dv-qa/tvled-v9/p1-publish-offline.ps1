@@ -3,7 +3,7 @@
 # Builds only in the already provisioned V9 QA and existing Flutter build trees.
 # The publisher uses an in-memory signing key, not a new machine certificate.
 # No HDMI, sound-device open, trial directory, physical approval or live dispatch.
-[CmdletBinding()]param([switch]$VerifySignerOnly)
+[CmdletBinding()]param([switch]$VerifySignerOnly,[switch]$Cb1Master=$true)
 $ErrorActionPreference='Stop'
 $r=(Resolve-Path "$PSScriptRoot/../../../..").Path;$q=(Resolve-Path "$r/qa/v9-core15").Path
 $app=(Resolve-Path "$r/FlyNarwhal-dvinfo").Path
@@ -40,7 +40,7 @@ try{
  $cohort=hex ([Security.Cryptography.SHA256]::HashData($xy))
  $inc='inline constexpr std::array<uint8_t,64> release_public_xy{'+(($xy|ForEach-Object {'0x{0:x2}'-f$_}) -join ',')+"};"
  [IO.File]::WriteAllText("$q/p1-trial-p256-public.inc",$inc+[char]10,$utf)
- & "$PSScriptRoot/p1-trial-build.ps1" -WithPinnedReleaseKey
+ & "$PSScriptRoot/p1-trial-build.ps1" -WithPinnedReleaseKey -Cb1Master:$Cb1Master
  if($LASTEXITCODE){throw 'Native build rejected'}
  $chs=hash $cand
  $fixture=[Text.Encoding]::ASCII.GetBytes("YU P1 standard signing functional fixture $cohort")
@@ -66,6 +66,10 @@ try{
  if(!(Test-Path -LiteralPath "$build/data/app.so") -or !(Test-Path -LiteralPath "$build/media_kit_libs_windows_video_plugin.dll")){throw 'Incomplete Flutter installation'}
  $lines=[Collections.Generic.List[string]]::new()
  foreach($l in @('YU-TVLED-P1-RELEASE/1',"cohort=$cohort","app_path=$appExe","app=$(hash $appExe)","candidate=$chs","sdk_pins=$(hash "$q/candidate-pins.inc")","audio=$(hash "$q/libmpv-p1-audio.dll")",'endpoint_policy=same-sony-exact-active-recheck')){$lines.Add($l)}
+ if($Cb1Master){
+    $lines.Add("cb1_master=$(hash "$q/master/p1-master.dll")")
+    $lines.Add("cb1_placebo=$(hash "$r/qa/libplacebo-tvled-candidate.dll")")
+ }
  $files=@(Get-ChildItem -LiteralPath $build -Recurse -File |Where-Object Extension -in '.dll','.exe','.so'|Sort-Object -Property FullName)
  if($files.Count -lt 5 -or $files.Count -gt 512){throw 'Unexpected Windows code inventory'}
  foreach($f in $files){$rel=[IO.Path]::GetRelativePath($build,$f.FullName).Replace('\','/')
