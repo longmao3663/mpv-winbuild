@@ -20,11 +20,13 @@ def verify_git(path, revision):
     if out("git", "-C", path, "status", "--porcelain", "-uno"):
         raise RuntimeError(f"tracked source changes present: {path}")
 
-def meson_build(source, build, prefix, options, env, jobs):
+def meson_build(source, build, prefix, options, env, jobs, *, clearcache=False):
     args = ["meson", "setup", build, source, "--prefix", prefix, "--libdir", "lib",
             "--buildtype=release", "--wrap-mode=nodownload", *options]
     if (build / "meson-private/coredata.dat").exists():
         args.insert(2, "--reconfigure")
+        if clearcache:
+            args.insert(3, "--clearcache")
     run(args, env=env)
     run(["ninja", "-C", build, f"-j{jobs}"], env=env)
     run(["meson", "install", "-C", build, "--no-rebuild"], env=env)

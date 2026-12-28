@@ -78,7 +78,14 @@ python3 hdr210/build-cb1-linux.py --root "$ROOT" --stage preflight --hdr210-sdk 
 The scripts' default QA codec profile limits work to the exercised codecs and
 demuxers. For production, explicitly configure the full required codec/container
 coverage and run all its tests. An optional compiler SDK and rpath-link for the
-isolated environment can be supplied to the CB1 builder. The core builder
+isolated environment can be supplied to the CB1 builder. If glslang is
+provided by an isolated SDK, pass `--compiler-sdk "$COMPILER_SDK"` where
+the directory contains `usr/include` and `usr/lib/x86_64-linux-gnu`.
+This supplies both linker arguments and the compiler's library search
+path for Meson's static library detection. The Vulkan SDK still uses
+`--vulkan-sdk "$VULKAN_SDK"`. To resume after FFmpeg was successfully
+installed, call `--stage libplacebo` with the same SDK options instead
+of rerunning `--stage deps`; cached discovery is refreshed on reconfigure. The core builder
 uses explicit port-test qualification; original pinned producer/extraction and
 historical native/Basic reference tests remain mandatory for the original
 pinned workflow but are not claimed on this newer port. `--run-core-tests`

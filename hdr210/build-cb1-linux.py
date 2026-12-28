@@ -38,7 +38,8 @@ def check_source(root):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--root",type=Path,required=True,help="existing approved root with distinct CB1 checkouts")
-    p.add_argument("--stage",choices=("deps","core","mpv","embedded","preflight"),required=True)
+    p.add_argument("--stage",choices=("deps","libplacebo","core","mpv","embedded","preflight"),required=True,
+                   help="deps builds FFmpeg and libplacebo; libplacebo resumes only that dependency")
     p.add_argument("--jobs",type=int,default=2)
     p.add_argument("--profile",choices=("qa","full"),default="qa")
     p.add_argument("--vulkan-sdk",type=Path)
@@ -72,6 +73,7 @@ def main():
         run(src["ffmpeg"]/"configure",f"--prefix={ff}",*ffopt,f"--extra-cflags=-I{vk_headers}",cwd=b,env=env)
         run("make",f"-j{a.jobs}",cwd=b,env=env)
         run("make","install",cwd=b,env=env)
+    if a.stage in ("deps","libplacebo"):
         opts=["-Dvulkan=enabled","-Dvk-proc-addr=enabled","-Dopengl=enabled",
               "-Dd3d11=disabled","-Dlcms=enabled","-Ddovi=enabled","-Dlibdovi=disabled",
               "-Dglslang=enabled","-Dshaderc=disabled","-Dunwind=disabled",
@@ -80,12 +82,18 @@ def main():
         cflags=f"-I{vk_headers}"
         if a.compiler_sdk:
             sdk=a.compiler_sdk.resolve(strict=True)
-            cflags+=f" -I{sdk/'usr/include'}"
-            lib=f"-L{sdk/'usr/lib/x86_64-linux-gnu'}"
+            cflags+=f" -I{(sdk/'usr/include').resolve(strict=True)}"
+            libdir=(sdk/"usr/lib/x86_64-linux-gnu").resolve(strict=True)
+            lib=f"-L{libdir}"
+            # Meson's static find_library probes use compiler search directories
+            # rather than only -L link arguments. Expose the same isolated SDK
+            # to the GCC search-dir probe (including glslang's static archive).
+            env["LIBRARY_PATH"]=os.pathsep.join(
+                str(x) for x in (libdir,env.get("LIBRARY_PATH")) if x)
             opts.extend([f"-Dc_link_args={lib}",f"-Dcpp_link_args={lib}"])
         opts.extend([f"-Dc_args={cflags}",f"-Dcpp_args={cflags}"])
-        native.meson_build(src["libplacebo"],ports/"build-libplacebo-cb1",lp,opts,env,a.jobs)
-        print("CB1 deps built. Rebuild the separately authorized HDR210 SDK with exactly this libplacebo before mpv.")
+        native.meson_build(src["libplacebo"],ports/"build-libplacebo-cb1",lp,opts,env,a.jobs,clearcache=True)
+        print("CB1 libplacebo built. Rebuild the separately authorized HDR210 SDK with exactly this libplacebo before mpv.")
         return
     if a.stage=="core":
         if not a.stock_ffmpeg_include:p.error("--stock-ffmpeg-include required")
