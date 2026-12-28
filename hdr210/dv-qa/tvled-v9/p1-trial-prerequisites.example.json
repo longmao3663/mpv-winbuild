@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "machine": "<local-value>",
+  "target": "<local-value>",
+  "archive": "<local-value>",
+  "notes": "<local-value>",
+  "inputs": {
+    "p1-video-session.obj": "<local-value>",
+    "p1-mpls-timeline.obj": "<local-value>",
+    "p1-mpls-bluray.lib": "<local-value>",
+    "DvGpuCarrier.obj": "<local-value>",
+    "DvRpuTransport.obj": "<local-value>",
+    "DvMappingTables.obj": "<local-value>",
+    "prepared.obj": "<local-value>",
+    "renderer.obj": "<local-value>",
+    "carrier.obj": "<local-value>",
+    "packet.obj": "<local-value>",
+    "avformat-63.lib": "<local-value>",
+    "avcodec-63.lib": "<local-value>",
+    "avutil-61.lib": "<local-value>",
+    "tvled-v8-p6-owner-session.obj": "<local-value>",
+    "windows-tvled-v9-decode.obj": "<local-value>",
+    "realowner-stream-fixed-drs.inc": "<local-value>",
+    "libmpv-p1-audio.dll": "<local-value>"
+  }
+}

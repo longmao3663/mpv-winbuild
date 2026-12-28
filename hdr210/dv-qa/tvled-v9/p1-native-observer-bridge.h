@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#pragma once
+#include "p1-supervisor-lease.h"
+namespace p1kodi_get {
+using Digest=tvled_p1::supervision::Digest;
+struct Reading{Digest target{},state{};uint64_t begin{},end{};};
+// All these are original GET-only functions from the fixed Kodi build. No
+// HWND, candidate, custom timing or profile setter, even in the owner process.
+bool start(Reading& r)noexcept;
+bool fresh_ordinary(Reading& r)noexcept;
+bool fresh_ready_sdr(Reading& r)noexcept;
+enum class Observed:uint8_t {unknown, origin, ready_sdr, tagged_carrier};
+struct Observation {Observed phase=Observed::unknown;Reading reading{};};
+// One in-role double sample, one classification; do not call the three separate
+// phase checks sequentially to manufacture a mixed-time receipt. HDR-start P1
+// test only, so origin and prepared SDR cannot have identical colour states.
+Observation classify_hdr_origin() noexcept;
+enum class PrepTransient:uint8_t{unknown,hdr_rgb8,sdr_wcg};
+PrepTransient known_prepare_only(Reading* recovery_sample=nullptr) noexcept;
+bool fresh_carrier(Reading& r)noexcept;
+}

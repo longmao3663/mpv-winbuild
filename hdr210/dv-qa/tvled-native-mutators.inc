@@ -5,13 +5,50 @@
 #include "tvled-prepare-contract.h"
 #include "tvled-restore-contract.h"
 #include "tvled-mode-contract.h"
+#include "tvled-v7-exit-contract.h"
 namespace native_mutators {
 // Anonymous mapping inherited only by this lease's sentinel and bounded workers.
 // Record intents before SET: an interrupted driver call has an unknown outcome.
 // Never authorize another SET from a stale process or a previous lease.
-enum Intent: LONG { touched_hdr=1, touched_wcg=2, touched_wire=4, entered=8, off_claimed=16 };
-struct Journal { volatile LONG flags; };
+enum Intent: LONG { touched_hdr=1, touched_wcg=2, touched_wire=4, entered=8, off_claimed=16, restore_started=32, stop_requested=64, regrant_claimed=128 };
+struct Journal { volatile LONG flags; alignas(8) volatile LONG64 neutral_verified_tick; volatile LONG mode7_cc_plus_one; tvled_v7::NeutralProof neutral_proof; };
 static Journal* journal=nullptr;
+static bool mode_owner_session=false;
+static HANDLE mode_owner_stop=nullptr,mode_owner_parent=nullptr;
+static bool owner_alive_to_enter(uint64_t deadline){
+    return mode_owner_session&&mode_owner_stop&&mode_owner_parent&&GetTickCount64()<deadline&&
+        WaitForSingleObject(mode_owner_stop,0)==WAIT_TIMEOUT&&WaitForSingleObject(mode_owner_parent,0)==WAIT_TIMEOUT;
+}
+// Atomic linearization: STOP can defeat an entry claim; a winning entry
+// claim is durable even if STOP/parent death races the native setter.
+static bool claim_entry(Journal* j){
+    if(!j)return false;
+    LONG before=InterlockedCompareExchange(&j->flags,0,0);
+    for(;;){
+        if(before&(entered|stop_requested))return false;
+        const LONG seen=InterlockedCompareExchange(&j->flags,before|entered,before);
+        if(seen==before)return true;
+        before=seen;
+    }
+}
+
+// One monotonic grant generation, never another SET. STOP and OFF dominate.
+static bool claim_regrant(Journal*j){
+    if(!j)return false;
+    LONG before=InterlockedCompareExchange(&j->flags,0,0);
+    for(;;){
+        if(!(before&entered)||(before&(stop_requested|off_claimed|regrant_claimed)))return false;
+        const LONG seen=InterlockedCompareExchange(&j->flags,before|regrant_claimed,before);
+        if(seen==before)return true;
+        before=seen;
+    }
+}
+static bool record_stop(HANDLE map,HANDLE stop){
+    auto*j=static_cast<Journal*>(MapViewOfFile(map,FILE_MAP_WRITE,0,0,sizeof(Journal)));
+    if(!j)return false;
+    InterlockedOr(&j->flags,stop_requested);UnmapViewOfFile(j);
+    return SetEvent(stop)!=FALSE;
+}
 static LONG flags(){return journal?InterlockedCompareExchange(&journal->flags,0,0):0;}
 static bool claim(Intent op){
     if(!journal)return false;
@@ -128,8 +165,8 @@ static tvled_mode::Observation mode_observation(const Shot&base,const Shot&s,boo
     return o;
 }
 static void print_mode_observation(const char* tag,const tvled_mode::Observation&o,U mask){
-    printf("target[%s] adapter=%08X:%08X source=%u target=%u nv_display=%u\n",tag,o.adapter_hi,o.adapter_lo,o.source_id,o.target_id,o.nv_display);
-    printf("mode-%s mask=0x%05X capture=%u identity_known=%u identity_match=%u target_qualifies=%u paths=%u timing_match=%u timing_diff=0x%04X "
+    trace_printf("target[%s] adapter=%08X:%08X source=%u target=%u nv_display=%u\n",tag,o.adapter_hi,o.adapter_lo,o.source_id,o.target_id,o.nv_display);
+    trace_printf("mode-%s mask=0x%05X capture=%u identity_known=%u identity_match=%u target_qualifies=%u paths=%u timing_match=%u timing_diff=0x%04X "
            "dc=%d adv=%d nv_hdr_get=%d nv_color_get=%d policy=%u hdr_user=%u hdr_active=%u wcg=%u "
            "mode=%u advanced_mode=%u os_encoding=%u os_bpc=%u CC_format=%u CC_colorimetry=%u CC_range=%u CC_bpc=%u "
            "HDR_format=%u HDR_range=%u HDR_bpc=%u desktop=%ux%u fmt=%u pos=%d,%d signal=%ux%u total=%ux%u pixel_rate=%llu "
@@ -148,22 +185,72 @@ public:
     void sleep(uint32_t ms)override{Sleep(ms);}
     tvled_mode::Observation read()override{Shot c;bool got=capture(c);return mode_observation(base,c,got);}
 };
+
+class RegrantReader final:public tvled_mode::Ops{
+    const Shot&base;uint64_t deadline;
+public:
+    RegrantReader(const Shot&s,uint64_t d):base(s),deadline(d){}
+    uint64_t now()override{return GetTickCount64();}
+    void sleep(uint32_t ms)override{WaitForSingleObject(mode_owner_stop,ms);}
+    tvled_mode::Observation read()override{
+        if(!owner_alive_to_enter(deadline)||(flags()&(stop_requested|off_claimed)))return {};
+        Shot cur;const bool got=capture(cur);auto obs=mode_observation(base,cur,got);
+        if(!owner_alive_to_enter(deadline)||(flags()&(stop_requested|off_claimed)))return {};
+        return obs;
+    }
+};
 bool mode7_after_exclusive(const Shot&base,bool authenticated_child_ready,uint64_t deadline,ModeProof& proof){
     const auto start=GetTickCount64();auto finish=[&](bool ok){proof.elapsed=GetTickCount64()-start;return ok;};
     proof.baseline=mode_observation(base,base,true);
     // Only the independently approved fixed child can reach this worker.
     // No frame may Present before two fully matching actual readbacks.
-    if(!authenticated_child_ready||start>=deadline)return finish(false);
+    if(!mode_owner_session||!authenticated_child_ready||start>=deadline)return finish(false);
     Shot c;bool got=capture(c);proof.before=mode_observation(base,c,got);proof.pre_mask=tvled_mode::evaluate(proof.before,0);
     if(proof.pre_mask||GetTickCount64()>=deadline)return finish(false);
     NV_HDR_COLOR_DATA wanted{};wanted.version=NV_HDR_COLOR_DATA_VER;wanted.cmd=NV_HDR_CMD_SET;
     wanted.hdrMode=NV_HDR_MODE_DOLBY_VISION;wanted.hdrColorFormat=NV_COLOR_FORMAT_RGB;
     wanted.hdrDynamicRange=NV_DYNAMIC_RANGE_VESA;wanted.hdrBpc=NV_BPC_8;
-    if(!claim(entered))return finish(false);
+    if(!owner_alive_to_enter(deadline)||!claim_entry(journal)||!owner_alive_to_enter(deadline))return finish(false);
     proof.set_status=NvAPI_Disp_HdrColorControl(base.id.display,&wanted);
     if(proof.set_status!=NVAPI_OK)return finish(false);
-    ModeReader d(base);proof.poll=tvled_mode::await_mode7(d,deadline);
+    ModeReader d(base);
+    if(TVLED_V77_FILM_MANUAL==1){
+        RegrantReader reader(base,deadline);
+        proof.poll=tvled_mode::await_mode7(reader,deadline,true,300);
+        if(!owner_alive_to_enter(deadline)||(flags()&(stop_requested|off_claimed)))proof.poll.exact=false;
+    }else proof.poll=tvled_mode::await_mode7(d,deadline,TVLED_V75_FILM_MANUAL==1);
+    if(proof.poll.exact&&TVLED_V75_FILM_MANUAL==1) InterlockedExchange(&journal->mode7_cc_plus_one,LONG(proof.poll.last.colorimetry+1));
     return finish(proof.poll.exact);
+}
+// Independent read-only gate. Caller proves that the original mode owner
+// has exited and either the renderer acknowledged STOP_REQUIRED or its job
+// is empty. No HDR/WCG/ColorControl SET may follow an uncertain intermediate.
+static bool verify_post_owner_sdr(const Shot& base,uint64_t deadline,ModeProof& proof){
+    const auto start=GetTickCount64();
+    if(!journal||!(flags()&entered)||mode_owner_session||start>=deadline)return false;
+    proof.baseline=mode_observation(base,base,true);
+    Shot c;bool got=capture(c);
+    proof.before=mode_observation(base,c,got);proof.pre_mask=tvled_v7::sdr_mask(proof.before);
+    ModeReader reader(base);
+    const auto neutral=tvled_v7::await_neutral_sdr(reader,deadline,&proof.before);
+    proof.poll=neutral;proof.elapsed=GetTickCount64()-start;
+    if(neutral.exact&&!neutral.fatal&&!neutral.timed_out){
+        journal->neutral_proof=neutral;
+        InterlockedExchange64(&journal->neutral_verified_tick,LONG64(neutral.completed_at));
+    }
+    return neutral.exact&&!neutral.fatal&&!neutral.timed_out;
+}
+static bool fresh_neutral(const Shot& base,const Shot& cur){
+    if(!journal)return false;
+    const auto tick=uint64_t(InterlockedCompareExchange64(&journal->neutral_verified_tick,0,0));
+    const auto now=GetTickCount64();
+    const auto a=mode_observation(base,base,true),b=mode_observation(base,cur,true);
+    if(!tick)return false;
+    const auto proof=journal->neutral_proof;
+    if(uint64_t(InterlockedCompareExchange64(&journal->neutral_verified_tick,0,0))!=tick||proof.completed_at!=tick)return false;
+    const LONG intents=flags();
+    const bool authority=!mode_owner_session&&(intents&entered)&&(intents&touched_hdr)&&(intents&stop_requested);
+    return tvled_v7::restore_action(a,proof,b,now,authority,false)==tvled_v7::RestoreAction::restore_original_hdr;
 }
 // Exact wire color is distinct from Windows-owned HDR10 metadata.
 static bool wire_equal(const Shot& a,const Shot& b) {
@@ -196,6 +283,11 @@ public:
         if(!capture(c)||!c.identity)return o;
         if(!(c.id==base.id)||!c.target_qualifies){o.health=Health::different_target;return o;}
         if(c.ai!=ERROR_SUCCESS||c.hc!=NVAPI_OK||c.cc!=NVAPI_OK||c.adv.advancedColorLimitedByPolicy)return o;
+        // Before our own HDR restore SET, an externally enabled HDR/WCG or
+        // changed carrier is competing activity, not evidence of our restore.
+        if((flags()&entered)&&!(flags()&restore_started)&&!fresh_neutral(base,c)){
+            o.health=Health::different_target;return o;
+        }
         o.health=Health::valid;o.hdr_on=hdr_ready(c);o.wcg_enabled=c.adv.wideColorUserEnabled;
         o.timing_match=same_timing(base,c);o.color_match=wire_equal(base,c);o.metadata_match=color_equal(base,c);
         o.mode=U(c.adv.activeColorMode);o.nv_mode=U(c.hdr.hdrMode);o.encoding=U(c.adv.colorEncoding);
@@ -206,12 +298,17 @@ public:
         Shot c;if(!current(c)||!base.adv.highDynamicRangeUserEnabled||!c.adv.highDynamicRangeSupported)return ERROR_INVALID_DATA;
         // A successful SET without valid GET must never be retried. If HDR is
         // already user-enabled but not physically selected, wait/fail closed.
-        if(c.adv.highDynamicRangeUserEnabled)return 0;
+        if(flags()&entered){
+            // A fresh neutral carrier is required immediately before this
+            // one HDR write. Never accept external HDR ON as our restoration.
+            if(!fresh_neutral(base,c)||!claim(restore_started))return ERROR_INVALID_DATA;
+        }else if(c.adv.highDynamicRangeUserEnabled)return 0;
         if(!(flags()&touched_hdr)||c.hdr.hdrMode==NV_HDR_MODE_DOLBY_VISION)return ERROR_INVALID_DATA;
         auto request=req<DISPLAYCONFIG_SET_HDR_STATE>(DISPLAYCONFIG_DEVICE_INFO_SET_HDR_STATE,base.id.target_adapter,base.id.target);
         request.enableHdr=1;return DisplayConfigSetDeviceInfo(&request.header);
     }
     int32_t wcg(bool enabled)override{
+        if((flags()&entered)&&!(flags()&restore_started))return ERROR_INVALID_DATA;
         Shot c;if(!current(c)||!base.adv.wideColorSupported||!c.adv.wideColorSupported||
             (!hdr_ready(c)&&!(probe&&!c.adv.highDynamicRangeUserEnabled&&c.hdr.hdrMode==NV_HDR_MODE_OFF&&
              c.adv.activeColorMode==DISPLAYCONFIG_ADVANCED_COLOR_MODE_SDR))||
@@ -228,6 +325,7 @@ public:
         return ERROR_INVALID_DATA;
     }
     int32_t color()override {
+        if((flags()&entered)&&!(flags()&restore_started))return NVAPI_ERROR;
         Shot c;if(!current(c)||!hdr_ready(c)||!same_timing(base,c))return NVAPI_ERROR;
         if(wire_equal(base,c))return NVAPI_OK;
         const auto& x=base.color.data;const auto& y=c.color.data;
@@ -253,6 +351,16 @@ tvled_restore::Result restore_after_child_exited(const Shot&base,bool stopped,ui
     if(!stopped||!journal||!accepted_hdr_baseline(base)) {
         tvled_restore::Result r;r.failure=tvled_restore::Failure::target_changed;return r;
     }
+    const bool was_entered=flags()&entered;
+    if(was_entered){
+        Shot cur;
+        if(!latest(base,cur)||!fresh_neutral(base,cur)){
+            tvled_restore::Result r;r.failure=tvled_restore::Failure::mode_not_off;return r;
+        }
+        // Restore HDR from the verified ordinary SDR state FIRST. WCG and
+        // physical format follow that HDR restore, never before it.
+        probe=false;
+    }
     RestoreDriver d(base,deadline,phase,probe);return tvled_restore::restore(d,base.adv.wideColorUserEnabled,deadline,probe);
 }
 // The child must already have promised no more Present. It keeps the same
@@ -266,17 +374,26 @@ bool disarm_while_child_held(const Shot& base,uint64_t deadline,ModeProof& proof
     Shot c;if(start>=deadline)return finish(false);
     proof.before=sample(c);proof.pre_mask=tvled_mode::evaluate(proof.before,7);
     ModeReader d(base);
-    if(tvled_mode::verified_disarmed(proof.before)){
+    const bool was_entered=flags()&entered;
+    if(was_entered){
+        if(!mode_owner_session)return finish(false);
+        const tvled_v7::ExitFacts facts{true,true,true,bool(flags()&off_claimed)};
+        const auto action=tvled_v7::exit_action(proof.before,facts);
+        if(action==tvled_v7::ExitAction::verify_neutral_sdr||action==tvled_v7::ExitAction::wait_read){
+            proof.poll=tvled_v7::await_sdr(d,deadline);return finish(proof.poll.exact);
+        }
+        if(action!=tvled_v7::ExitAction::issue_off_once)return finish(false);
+    }else {
+        if(!tvled_mode::verified_disarmed(proof.before))return finish(false);
         proof.poll=tvled_mode::await_off(d,deadline);return finish(proof.poll.exact);
     }
-    if(!tvled_mode::may_disarm_mode7(proof.before)||!(flags()&entered))return finish(false);
     auto wanted=c.hdr;wanted.hdrMode=NV_HDR_MODE_OFF;wanted.cmd=NV_HDR_CMD_SET;wanted.version=NV_HDR_COLOR_DATA_VER;
     // A crashed worker may have submitted OFF already. The sentinel may
     // then observe, but never retry the setter. Negative status is uncertain.
     if(claim(off_claimed))proof.set_status=NvAPI_Disp_HdrColorControl(base.id.display,&wanted);
-    // The OFF contract deliberately checks actual mode0/2, same identity,
-    // timing and API availability, not the now-inapplicable SDR carrier color.
-    proof.poll=tvled_mode::await_off(d,deadline);return finish(proof.poll.exact);
+    // This is only a pre-exit receipt. Authoritative proof is independent
+    // NV0 / SDR0 / RGB8-neutral reads after this same owner process exits.
+    proof.poll=tvled_v7::await_sdr(d,deadline);return finish(proof.poll.exact);
 }
 
 }

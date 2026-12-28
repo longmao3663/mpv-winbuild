@@ -1,0 +1,969 @@
+{
+  "schema": 1,
+  "artifact_kind": "separate-one-shot-kodi-original-hdr42212-p7",
+  "kodi": "f7ea38387c3958a4a9938b163d6b3074ba0ade60",
+  "repos": {
+    "mpv-layered-guard": {
+      "branch": "feat/windows-tvled-v9-kodi",
+      "commit": "97d45da3f8596f27f0f3d09b0e62ad23d14dbd6b",
+      "type": "exact"
+    },
+    "FlyNarwhal-dvinfo": {
+      "branch": "feat/windows-tvled-v9-kodi",
+      "commit": "306360c2091e7b97ca7707a939634f2f1b7cd9b0",
+      "type": "exact"
+    },
+    "mpv-winbuild": {
+      "branch": "feat/windows-tvled-v9-kodi",
+      "commit": "6b0a22543c2dd9ce7d3e7daccfa01e58413e45d5",
+      "type": "ancestor-plus-inputs"
+    }
+  },
+  "inputs": [
+    {
+      "path": "mpv-winbuild/hdr210/dv-qa/tvled-v9/build.ps1",
+      "type": "text-lf",
+      "sha256": "98d3b20962158fb3175ce765f7555fe372abe4a1fbbd60109eadb3976c5ef82a"
+    },
+    {
+      "path": "mpv-winbuild/hdr210/dv-qa/tvled-v9/adapt.py",
+      "type": "text-lf",
+      "sha256": "93174c5f497be3e1c4d1616efd265442f811aad2ff4ea4321430b7a1737be861"
+    },
+    {
+      "path": "mpv-winbuild/hdr210/dv-qa/tvled-v9/main.cpp",
+      "type": "text-lf",
+      "sha256": "049964316c4be100829c2626606ded7daecf72996d2a63eea9ef24d8dcea06c5"
+    },
+    {
+      "path": "mpv-winbuild/hdr210/dv-qa/tvled-v9/movie-bridge.h",
+      "type": "text-lf",
+      "sha256": "3b0bb4b078e86da8e4ac0cd938fb54c43899ee332f6f667a6579d0724000151b"
+    },
+    {
+      "path": "mpv-winbuild/hdr210/dv-qa/tvled-v9/controller.cpp",
+      "type": "text-lf",
+      "sha256": "79b55afe5ae66977e5d797912cec282af7c65bb388af407975e844cd4ab3ee9e"
+    },
+    {
+      "path": "mpv-winbuild/hdr210/dv-qa/tvled-v9/controller.h",
+      "type": "text-lf",
+      "sha256": "faa9b82a39d7fbc42cbc76f9ce46723cfde5b3fd6026a4fd3600b8e945ab169d"
+    },
+    {
+      "path": "mpv-winbuild/hdr210/dv-qa/tvled-v9/render.h",
+      "type": "text-lf",
+      "sha256": "21693dabec760d56e5e5ea02391a040f42ccb6a1aadca7c684a4f26a7a9a4009"
+    },
+    {
+      "path": "mpv-winbuild/hdr210/dv-qa/tvled-v9/verify-movie-bridge.py",
+      "type": "text-lf",
+      "sha256": "083637b5e6ae403053f2577137cb01525c8fc80ec168051a776690940ba893f5"
+    },
+    {
+      "path": "mpv-winbuild/hdr210/dv-qa/tvled-v9/build-movie-locked.ps1",
+      "type": "text-lf",
+      "sha256": "e5825971d3f5a092606d0aee52a875c15a29e5ef2d146c0e1c75390d7eba78e0"
+    },
+    {
+      "path": "mpv-winbuild/hdr210/dv-qa/tvled-v9/check-movie-lock.py",
+      "type": "text-lf",
+      "sha256": "d407ab581ec7da060ca58cf2703a31b4d34115cf511222cf23ee2f71bf2765fa"
+    },
+    {
+      "path": "mpv-winbuild/hdr210/dv-qa/v9-freeze-reference.py",
+      "type": "text-lf",
+      "sha256": "fd1beabcc0b9ed604bc991b0e34818b8c4b31b2abd8e6f1e2504cadd61090b54"
+    },
+    {
+      "path": "mpv-winbuild/hdr210/dv-qa/tvled-v8-p6-owner-session.cpp",
+      "type": "text-lf",
+      "sha256": "3c411f7702021c3ea3337dc8d7eb54e2c25c82f438e41339dcb6557f9f63eca4"
+    },
+    {
+      "path": "mpv-winbuild/hdr210/dv-qa/tvled-v8-p6-owner-session.h",
+      "type": "text-lf",
+      "sha256": "10eac9b87d466db2b2583643214a736809017024fc2c37e4d2b59ad8577de14e"
+    },
+    {
+      "path": "mpv-winbuild/hdr210/dv-qa/tvled-v8-p6-qa-operator-grant.h",
+      "type": "text-lf",
+      "sha256": "4918b494e5e34ecdac85653e6d797159ef94f232a70ae0efa26dc6b78a2c29c7"
+    },
+    {
+      "path": "mpv-winbuild/hdr210/dv-qa/tvled-stop-contract.h",
+      "type": "text-lf",
+      "sha256": "83d24cd9a7efa9dc59823f899fdc7958f8a52f2e0283098d08af1ff2a6f1177e"
+    },
+    {
+      "path": "mpv-layered-guard/test/windows-tvled-v9-decode.c",
+      "type": "text-lf",
+      "sha256": "04c7887d03db879510b2d2bf182603e9c8318b3a9e9d870ae201266d70ee3849"
+    },
+    {
+      "path": "mpv-layered-guard/test/windows-tvled-v8-pair.h",
+      "type": "text-lf",
+      "sha256": "7f1401c33af76a546472f8ce0bad83428069b3039b5bd96b3466783f23a770e0"
+    },
+    {
+      "path": "mpv-layered-guard/test/windows-tvled-v8-surface.h",
+      "type": "text-lf",
+      "sha256": "79446b0483e8bc3b2a8ad3ae4f57c0f0ae8acc7e5c2aceb469da627f0df943c5"
+    },
+    {
+      "path": "mpv-layered-guard/test/windows-tvled-v8-decoder.h",
+      "type": "text-lf",
+      "sha256": "56605f5afe9b480bb88e52f6f01e2f4d777b7122decf6483ebde37dab4fa220a"
+    },
+    {
+      "path": "CB1/src/dvbridge_metadata_bounds.h",
+      "type": "text-lf",
+      "sha256": "4e517b7882b4e9d5418e4d597e3e23dcdca427a2697b1c3c3c974b14b0602d10"
+    },
+    {
+      "path": "qa/nvapi-official/nvapi.h",
+      "type": "text-lf",
+      "sha256": "9f301d0b362a017143d833ccb64d55b2d9cbd6a5c9705c11032c1d74335a6858"
+    },
+    {
+      "path": "qa/nvapi-official/nvapi_interface.h",
+      "type": "text-lf",
+      "sha256": "57dc6d5651b5811b5e76e3ad07b37b40dc1a16b50da571f262f20ae3f31326bb"
+    },
+    {
+      "path": "qa/nvapi-official/nvapi_lite_common.h",
+      "type": "text-lf",
+      "sha256": "06ad8425f599025043fd8acb9ac35ab41b4f25dd314edd5ededed14f93884dde"
+    },
+    {
+      "path": "qa/nvapi-official/nvapi_lite_d3dext.h",
+      "type": "text-lf",
+      "sha256": "2322db28a2f7384ff6df6fd1110b48e99660fa29956a2cbcd28a9d7157017e1a"
+    },
+    {
+      "path": "qa/nvapi-official/nvapi_lite_salend.h",
+      "type": "text-lf",
+      "sha256": "92017f8e26f585601f4eaac475fa9e542eaa2f99a80e376dde52f2f73ab18e67"
+    },
+    {
+      "path": "qa/nvapi-official/nvapi_lite_salstart.h",
+      "type": "text-lf",
+      "sha256": "9db770e52947b33d68b0c1f17bc21edd9d736b824ccecee2c5c527d48a89be93"
+    },
+    {
+      "path": "qa/nvapi-official/nvapi_lite_sli.h",
+      "type": "text-lf",
+      "sha256": "2a9c75faecb32bc7a5237a4b83cc28a6a488c75493e44bf28688abf3fec01a34"
+    },
+    {
+      "path": "qa/nvapi-official/nvapi_lite_stereo.h",
+      "type": "text-lf",
+      "sha256": "bd6fe69136cff36c73a9967a7cef37186791d9b7c3eb3ae7ac61b4efa628325b"
+    },
+    {
+      "path": "qa/nvapi-official/nvapi_lite_surround.h",
+      "type": "text-lf",
+      "sha256": "197ad1e4762b2243904b0a13418747436ae70e4824099bf56be4804c4c29956f"
+    },
+    {
+      "path": "qa/nvapi-official/NvApiDriverSettings.h",
+      "type": "text-lf",
+      "sha256": "95ffda903832840343a81189e052a0756774bd92e4b37f2dc49598d493f951d4"
+    },
+    {
+      "path": "qa/nvapi-official/nvHLSLExtns.h",
+      "type": "text-lf",
+      "sha256": "0db84e21de4db66eac4dcdf9666dbd171d6d3150c4999d796c012b4ba984e684"
+    },
+    {
+      "path": "qa/nvapi-official/nvHLSLExtnsInternal.h",
+      "type": "text-lf",
+      "sha256": "9afa085e4596d2761decd56c9ae8ef62b0b0f70069e75a33b989e95e4a6dd2a6"
+    },
+    {
+      "path": "qa/nvapi-official/nvShaderExtnEnums.h",
+      "type": "text-lf",
+      "sha256": "9e2532fdc36281fd6923084078ad55fd4474337bf1ee3d9e123335d3b5158165"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/adler32.h",
+      "type": "text-lf",
+      "sha256": "f21a861957bf4b1812ed67fdc528890f9cff1bb483facf0f5109e4a51932fe3b"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/aes.h",
+      "type": "text-lf",
+      "sha256": "0a86ebeaf9ed33548bf0f92359f7047e521d4d80fe6b0ef1c8ef9505e38b6d28"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/aes_ctr.h",
+      "type": "text-lf",
+      "sha256": "fbbb94888bfab2ea7141e7e1afa5872de099e7ee57baea17632c3d4fdd2cba3f"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/ambient_viewing_environment.h",
+      "type": "text-lf",
+      "sha256": "00135de08089f8c711bb113588f80575a1d26e86d50b6dac5928a27a0ff9a8c7"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/attributes.h",
+      "type": "text-lf",
+      "sha256": "041300e50a7e4c97d5ab3ea8c92d3db637e7047c8cb021f64ead2874391ee954"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/audio_fifo.h",
+      "type": "text-lf",
+      "sha256": "3c513ca46927346c0673cd9db302afe62dbbf976844f36da0307fd10f7f47bfd"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/avassert.h",
+      "type": "text-lf",
+      "sha256": "986182bd395e6559ec1a20243e540018ac99a64f1cd148f203ab6fbc4878f3ac"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/avconfig.h",
+      "type": "text-lf",
+      "sha256": "975611ad5eba15212d9e1d5fca9d4fdf0daec6d2269b2fcab8e29af8667164bc"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/avstring.h",
+      "type": "text-lf",
+      "sha256": "e3c046bd35746c4e8f803a33de210d6a9d65eb7c709a9a6c747badf6c5866afa"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/avutil.h",
+      "type": "text-lf",
+      "sha256": "01a511d927eaab20cf57076611ff5649bc6089d2d766c4b20c9d11c3da095efd"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/base64.h",
+      "type": "text-lf",
+      "sha256": "81ac13d23f3744fe85ea2651ce903e201cd55fc63fcdd899d2cfe5560d50ef3d"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/blowfish.h",
+      "type": "text-lf",
+      "sha256": "b955a63c60c8b3be0203ec6c3973f9084d848cf884fe56cd56088301aeef7992"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/bprint.h",
+      "type": "text-lf",
+      "sha256": "5e3800d797fb8f67ffa7917420d3710c759afaca6f84b655fb64bf4dfa4650d2"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/bswap.h",
+      "type": "text-lf",
+      "sha256": "1d985324139f195d3247c3bb59aa7976c074fbaaf85b8b783f88c178c59f48d3"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/buffer.h",
+      "type": "text-lf",
+      "sha256": "f16742d574216434580573a2b09f56fc5b66b7dda1960d4f02ba59e3269ba548"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/camellia.h",
+      "type": "text-lf",
+      "sha256": "1db30753e71c73f1937e807850069e8215cdf37a1bc3ff89d3a6370a719c1fde"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/cast5.h",
+      "type": "text-lf",
+      "sha256": "05b2e13aecaa0adbb470081a689f45baffb8e03a71997c31f37a22ea4e383a60"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/channel_layout.h",
+      "type": "text-lf",
+      "sha256": "eeebd67b523a7fd9bc22cf21d94e03efbf775a1b84350dddfdf45fc617fc50fc"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/common.h",
+      "type": "text-lf",
+      "sha256": "335f325250b10009f3e01cbfc200912e7994a8556143ae6bb01bc75ac7d0a3dc"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/container_fifo.h",
+      "type": "text-lf",
+      "sha256": "d8bbe3f1f4dfcdcd56f40618961736ff3bc34fafd81f52ac6c993c91ef43916a"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/cpu.h",
+      "type": "text-lf",
+      "sha256": "d953b58cf890d32ddf274922a0fd1ee0041d747723d7ec3b8e326eb29a75afcd"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/crc.h",
+      "type": "text-lf",
+      "sha256": "5728cf65705a46723ea28b4f6c8361aad82b76a90e859943efe8af0edb79ec86"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/csp.h",
+      "type": "text-lf",
+      "sha256": "76f05911f2769d08afd4d02e117247290a11efa22684e59bf658f74b894dfd49"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/des.h",
+      "type": "text-lf",
+      "sha256": "15ebdda1af65d91c4607a3444c5f749d5e9757ff5d7f4b04213b3194603f74d9"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/detection_bbox.h",
+      "type": "text-lf",
+      "sha256": "8f5817d77af243a52e905947aa5ae73c218d68dba909040b2f63bd2ca6f93922"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/dict.h",
+      "type": "text-lf",
+      "sha256": "b8b7abebb6e5ab5ffa70b8463df52c96d4e774aa2d5574bebbc02f6031e62ad8"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/display.h",
+      "type": "text-lf",
+      "sha256": "b9c78c80aa9331b945802b6bcd1db4ecc9ec4f9fad41993cc82b880c0dec2576"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/dovi_meta.h",
+      "type": "text-lf",
+      "sha256": "d5d58e772a71c6a90c0cb567640e6df9fc41923d6c5f3cb695425ca9fd3bdc0a"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/downmix_info.h",
+      "type": "text-lf",
+      "sha256": "4ccc043482cf1cf2c209242e709aab5fe3df54f750393f4a31f7c6a7c9849883"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/encryption_info.h",
+      "type": "text-lf",
+      "sha256": "782fcd91eee6cce50eb6336d6311c4c113a38f1d8f21e6cc1eb616cb1cac653b"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/error.h",
+      "type": "text-lf",
+      "sha256": "bcf4f7e69c7e0d658ad6e81611810f7cf1f0b8334ebe948d27e518c459e4104c"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/eval.h",
+      "type": "text-lf",
+      "sha256": "68efeaa9b6600ec47dae9031d1f0869818c88083b24fb133de3c2cf73f8adf1f"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/executor.h",
+      "type": "text-lf",
+      "sha256": "db578edacd55adbb7be49ff6662777f3ddb84f530e0ad7d7cd8e0c18f0aae878"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/ffversion.h",
+      "type": "text-lf",
+      "sha256": "72219155da2fd46464d163d6b3adf7f217c89683352c5a5f6ab5288671546a2e"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/fifo.h",
+      "type": "text-lf",
+      "sha256": "9d6e9a6db887d32ee3f4bdafab68869d00f9d89590e33718922c37067eb7f5fe"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/file.h",
+      "type": "text-lf",
+      "sha256": "aa3decafcf549592b6020a58d15165cdcbfef47ff6c513f3ef30bef8cb832bcd"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/film_grain_params.h",
+      "type": "text-lf",
+      "sha256": "414d2755769a6993d0c3f4b5a7e92e22a558675f0c49b44df3afc876473e825c"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/frame.h",
+      "type": "text-lf",
+      "sha256": "ed1107d8a7564d2177263e40cb2c8c55e19c78e571e80fc2d9d274f853e0b3ce"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/gain_map.h",
+      "type": "text-lf",
+      "sha256": "19ad3f23367c3d3a8dc442f9e271e21022759d9b3d16a6043076ce4b5ce08b71"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/hash.h",
+      "type": "text-lf",
+      "sha256": "b0896571267220736679eea28c454783795a02a0f1aef008ebe7c40489a75fdd"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/hdr_dynamic_metadata.h",
+      "type": "text-lf",
+      "sha256": "965114d270923574f4c7bfe9a49da0aaf26cadaa01e033e60fa51ae7ea92b02b"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/hdr_dynamic_vivid_metadata.h",
+      "type": "text-lf",
+      "sha256": "91580e9f4eb39ef296365aa756ef48a170b57c07b288be4bb10affd98ede83f2"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/hmac.h",
+      "type": "text-lf",
+      "sha256": "d14d625a897d6bba0668acdf33dc597bb0050237c5c1a5f7e568fe36822782e7"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/hwcontext.h",
+      "type": "text-lf",
+      "sha256": "4059e33d50586f0d68f8bffb768526881c29072cd13194830639d489eee2ab76"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/hwcontext_amf.h",
+      "type": "text-lf",
+      "sha256": "7fbbfaee4bf3ab7b4beae34565cf5b5f605d79d978261a81e7288a73b2b267bc"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/hwcontext_cuda.h",
+      "type": "text-lf",
+      "sha256": "a1c0baf49f0b02f299938e5fd66d3462c25e3cc8b0ca72ffc550e4fa849a76f1"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/hwcontext_d3d11va.h",
+      "type": "text-lf",
+      "sha256": "957a72ccf18757fc9034e8d4bf7ef78a9c9ea3500af69de097d9a2826c30226a"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/hwcontext_d3d12va.h",
+      "type": "text-lf",
+      "sha256": "62c67ab00795c6a521801d3ac32e9e09180982958130d3737a48f38d2db9d75b"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/hwcontext_drm.h",
+      "type": "text-lf",
+      "sha256": "b598f37f40cf1342f923c0b97784a6f2830b543868eccee046375e096fbd5f24"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/hwcontext_dxva2.h",
+      "type": "text-lf",
+      "sha256": "73a0333b65e99675834dcb1b63a5e9339638ccc619f1a2fcba85cdd0e179ade0"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/hwcontext_mediacodec.h",
+      "type": "text-lf",
+      "sha256": "8c602859ebca906ba6e43ea548ff28821cf2886b4500b2be1deaaf2d552496d4"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/hwcontext_oh.h",
+      "type": "text-lf",
+      "sha256": "62df338901602b1ac41b8a61fb26b2179de39662e78f3e2b87b6464c53895ddc"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/hwcontext_opencl.h",
+      "type": "text-lf",
+      "sha256": "c6e9ec709d824a24928e1dd9e5f80411b008657402320d6e02d149df83dc6c3c"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/hwcontext_qsv.h",
+      "type": "text-lf",
+      "sha256": "735168cd07100f41000e2cb4121786dcbd7d54fc12585b4682faae28f883d653"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/hwcontext_vaapi.h",
+      "type": "text-lf",
+      "sha256": "5a63f50d3f1972b63038f03e005d53d8e666f119d8015f07038312c713aaf0f1"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/hwcontext_vdpau.h",
+      "type": "text-lf",
+      "sha256": "6c96373d9e5deb2c500004f3f55ee1d2cea0f76cdfaeabaf5a3ad3e4938e8252"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/hwcontext_videotoolbox.h",
+      "type": "text-lf",
+      "sha256": "a14d10459d3566a87db7ae5f90952605bd96eebe46b65340b5e71267dff02eee"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/hwcontext_vulkan.h",
+      "type": "text-lf",
+      "sha256": "aeb211e2a4c97eac7fd2ff8908e57b075dc2a125f66a2fe47e770c8cf7cc2634"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/iamf.h",
+      "type": "text-lf",
+      "sha256": "c085745f71262d01c47f7c4eadbfd624cfd192056a87e4a83a9224e868c789ce"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/imgutils.h",
+      "type": "text-lf",
+      "sha256": "8e0055fd86fb10b7c9e435e9375736b6db201cb9930a38fb4ff1e1a1da8e0cff"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/intfloat.h",
+      "type": "text-lf",
+      "sha256": "3a29e4eebc8c269cfd867b96de91d8231773d392c12a8820e46eaba96d2b4ca1"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/intreadwrite.h",
+      "type": "text-lf",
+      "sha256": "6e9c404e70f71a02208af81910434e47c501cbe1b0a80116e731cb673f98c734"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/lfg.h",
+      "type": "text-lf",
+      "sha256": "6f094721480df57814cad6e6ce0f3f81867ffec24c58ee4d3e1800ec3484a061"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/log.h",
+      "type": "text-lf",
+      "sha256": "b8ef46be6210baadb3ad61eb72ee48e7dd7d6be39c17c3a8bbc8c81ba9e26110"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/lzo.h",
+      "type": "text-lf",
+      "sha256": "61e89928dee9d83030adececac06aa6c1ae2aada06c5682fde52c52015c53556"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/macros.h",
+      "type": "text-lf",
+      "sha256": "b63b3a268b096f0eed1e91b821714cff334e5dc5bb34365148704393ae15321e"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/mastering_display_metadata.h",
+      "type": "text-lf",
+      "sha256": "dbb1584931d4d8ff7d7a868b519097b6d92f0426d781543987cb784f80ba973a"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/mathematics.h",
+      "type": "text-lf",
+      "sha256": "e85c71fb77b0fe7823a88db904982e2a9b953e806ced0714fe6cc6b8a0951469"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/md5.h",
+      "type": "text-lf",
+      "sha256": "5b42de1758d289f78b4d20c47686f443e4ea8a5a6411c0deb357f709d2ef34d7"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/mem.h",
+      "type": "text-lf",
+      "sha256": "43e82d29d562a040499c993b92d9da628cda1412bb55f14303a4235ea89999d5"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/motion_vector.h",
+      "type": "text-lf",
+      "sha256": "dc0b0a15a638c8b91df95a418c5951ee5e787d518f22b6e3d70094922536e8bb"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/murmur3.h",
+      "type": "text-lf",
+      "sha256": "649258a51c4737fa19a025a489e2ac9e9b06a96eafa802f2765178c684382887"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/opt.h",
+      "type": "text-lf",
+      "sha256": "694fc643ac5a4fa366a9ae4f729cee0ef517eab2b1280611490c2ab3668b13f9"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/parseutils.h",
+      "type": "text-lf",
+      "sha256": "184fac0d913eb0ada20d74227b60b7a1088a760c92db1edb48310da1689fee49"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/pixdesc.h",
+      "type": "text-lf",
+      "sha256": "4dc17f708daedb294fd3aa7ec1940f4b9a504518b4d4813be83db605ac13494d"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/pixelutils.h",
+      "type": "text-lf",
+      "sha256": "339cd6ffb6460d06401801c5dfb91ca66b9bdc028e1acc9ff4a0f447cfd3785c"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/pixfmt.h",
+      "type": "text-lf",
+      "sha256": "52171700869a5c92398737d9763aa204b52f6d0d59297e8fd3f8aa70ae569884"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/random_seed.h",
+      "type": "text-lf",
+      "sha256": "4490fd79919aadb18f765caac0c210d22cafa4d63cddcf9275e6f5bf66e2fdea"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/rational.h",
+      "type": "text-lf",
+      "sha256": "f4fb850924b414f9ca35579df4e50d6f406734eb9735bbfbf388ae22ec5a0a9c"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/raw_color_params.h",
+      "type": "text-lf",
+      "sha256": "8eb1427c61d5b0de5eec9939a1503c03d95ba19676f71d31361710212fa9d306"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/rc4.h",
+      "type": "text-lf",
+      "sha256": "61b69b7bc0183b17e5d6e4a56e991fa2452bb97c0d4512c4b0d70b69656ee305"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/refstruct.h",
+      "type": "text-lf",
+      "sha256": "8e7be80109d14fce52e3de7a30932efea283abe963ccdd755787e219a4699b19"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/replaygain.h",
+      "type": "text-lf",
+      "sha256": "4ec82edbdc4e5493fba3cae6a27566f0f15d1399ccf16e25073ffd50ba8187ea"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/ripemd.h",
+      "type": "text-lf",
+      "sha256": "df9ef8c29ee31e5bd8ea299b03d51bd25fe937583793a994db53d1df2b316620"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/samplefmt.h",
+      "type": "text-lf",
+      "sha256": "02b96f08ae94b165b740f034764ffbb6e25d065bd73e59c3fde3d5400490fbd5"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/sha.h",
+      "type": "text-lf",
+      "sha256": "91280db6995b1b99b9e5aad0aa211a3177dc4d2841da2fea097f54964b7891fd"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/sha512.h",
+      "type": "text-lf",
+      "sha256": "da265152798b221706d7fe95293a0e8cd18fa2b5087bf32504a8120f10e7658f"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/spherical.h",
+      "type": "text-lf",
+      "sha256": "ab945689e58b593157d8532f315c8fb8674fb4c9f4ac96c1106a5aa62be8889d"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/stereo3d.h",
+      "type": "text-lf",
+      "sha256": "32cc28caac01b5bf18ae016af4b0ffffbe40feb77e96cb434d723954a83b776a"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/tdrdi.h",
+      "type": "text-lf",
+      "sha256": "9b7ac5326cadef9f3956470e22cdb9ba751c0da90b39f9df4562bffc8e4115a3"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/tea.h",
+      "type": "text-lf",
+      "sha256": "3c1e93c566630bb4eeedad3ef3c8719bd6050081ac1c764b1fde81aba4969076"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/threadmessage.h",
+      "type": "text-lf",
+      "sha256": "9bb242d7adc48662b947726843108aff7c34547d7a4a0d0e6f58f54a00fc4c9f"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/time.h",
+      "type": "text-lf",
+      "sha256": "40e11fa242e0585996753affb054443e78be25919b7c3063042d0aaff1656760"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/timecode.h",
+      "type": "text-lf",
+      "sha256": "20936b639afa89e7a356bd5f5317b33745b1f4c3d467486ad043cb9b5d51527a"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/timestamp.h",
+      "type": "text-lf",
+      "sha256": "dfd2e2071577f04ddc3cae200abd96ba0fb7d38f53359025af319d4b902f1947"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/tree.h",
+      "type": "text-lf",
+      "sha256": "2f8e906917612a05c138036dea7ed9f8faee5899413a523fdad4eb51711bc1e5"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/twofish.h",
+      "type": "text-lf",
+      "sha256": "b71714336821e1c606b65620ba4b1ea47e431666be41f3174facbc51047fd814"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/tx.h",
+      "type": "text-lf",
+      "sha256": "a1c5c309f493cc22f4637e67696581be676cd33fdcaa0661a01f5bb4345c900a"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/uuid.h",
+      "type": "text-lf",
+      "sha256": "e669ce76a6b987e189b4d7ff62d0fd9ad6e334fa4967076cc6d912976574b646"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/version.h",
+      "type": "text-lf",
+      "sha256": "25e9aa1c0e605a4c0e543daa05a57b6f7a7d901ecbdf3434ffce45779af95f83"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/video_enc_params.h",
+      "type": "text-lf",
+      "sha256": "f287486c4f828f82e579f93ea98fccb98749129544f660decfa56da6f818fd57"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/video_hint.h",
+      "type": "text-lf",
+      "sha256": "7ae7b1e152aa7daf0ae55e29b1ed673039678d62d3f7a11d9c9443cfc8236997"
+    },
+    {
+      "path": "deps/ucrt64/include/libavutil/xtea.h",
+      "type": "text-lf",
+      "sha256": "2eb91f780cc4ad86095e4ebbce453475d40f4e9b8737d52bdf20a068dfafcdf0"
+    },
+    {
+      "path": "deps/ucrt64/include/libavcodec/ac3_parser.h",
+      "type": "text-lf",
+      "sha256": "200c6d2e96975196e8ba5f5716223dc9dda999d51578dabce2fca93175a05252"
+    },
+    {
+      "path": "deps/ucrt64/include/libavcodec/adts_parser.h",
+      "type": "text-lf",
+      "sha256": "d466583a8dc1260b015e588adbe3abd45f3f8ca0e43722f3088b472e80492a15"
+    },
+    {
+      "path": "deps/ucrt64/include/libavcodec/avcodec.h",
+      "type": "text-lf",
+      "sha256": "2bee75a566f78a13e0e9067e4d4a7da47ff0dbc024b47ec5d7249d3a43d20f80"
+    },
+    {
+      "path": "deps/ucrt64/include/libavcodec/avdct.h",
+      "type": "text-lf",
+      "sha256": "c13d581750798e92f6d93e5903fbfdf81ee3a3b56003cbb2683f95d87e84b725"
+    },
+    {
+      "path": "deps/ucrt64/include/libavcodec/bsf.h",
+      "type": "text-lf",
+      "sha256": "7ded208b34f18d644acecdb653a472a10e75eeef001b5aef8d35a18d1fee15c7"
+    },
+    {
+      "path": "deps/ucrt64/include/libavcodec/codec.h",
+      "type": "text-lf",
+      "sha256": "199d906581b4fd6b0076d36b9f27202d373a2694e0eb4e7dc3a97d4fc55e4bef"
+    },
+    {
+      "path": "deps/ucrt64/include/libavcodec/codec_desc.h",
+      "type": "text-lf",
+      "sha256": "d1fc6e89a3a7e49e61893620e00256d4f00db994764435ebe159b46a3c4326b5"
+    },
+    {
+      "path": "deps/ucrt64/include/libavcodec/codec_id.h",
+      "type": "text-lf",
+      "sha256": "2a52678391cf4070c16980ef7916692d308a20bd8b524b4bc2ec2d7f63054a89"
+    },
+    {
+      "path": "deps/ucrt64/include/libavcodec/codec_par.h",
+      "type": "text-lf",
+      "sha256": "c33270179f2d44d94a75438923400f6a1c6dacf7b755692e723e3101cbeb65d3"
+    },
+    {
+      "path": "deps/ucrt64/include/libavcodec/d3d11va.h",
+      "type": "text-lf",
+      "sha256": "0a5b324124f3dd67942bac8d8288aba152215fb0ef2dede40d492198e0989346"
+    },
+    {
+      "path": "deps/ucrt64/include/libavcodec/defs.h",
+      "type": "text-lf",
+      "sha256": "e795da59c57693cb1eac8b9371a3e36fcd22b96cecc5832a202a935e757551f8"
+    },
+    {
+      "path": "deps/ucrt64/include/libavcodec/dirac.h",
+      "type": "text-lf",
+      "sha256": "09fd1f670422ee61713568abd90fdf371b30e6fe35bc6fb8213f1ad32b45cf56"
+    },
+    {
+      "path": "deps/ucrt64/include/libavcodec/dv_profile.h",
+      "type": "text-lf",
+      "sha256": "19f59e0b20ac583de4bfd76d18889d334bf0b6cdf7b5356723a33f3874738466"
+    },
+    {
+      "path": "deps/ucrt64/include/libavcodec/dxva2.h",
+      "type": "text-lf",
+      "sha256": "3a603c2cf8bc00d0c9df6cc80a5f0ed091d48d20303713baac1c7e432619f0bb"
+    },
+    {
+      "path": "deps/ucrt64/include/libavcodec/exif.h",
+      "type": "text-lf",
+      "sha256": "f3305bce9777fe9bafdb6abf2b90ebdd9c3b17a4149b33002d8c22d1c4d9a6d3"
+    },
+    {
+      "path": "deps/ucrt64/include/libavcodec/jni.h",
+      "type": "text-lf",
+      "sha256": "f98405ffb7ba26665cde92daef33bc4371c91aa6c85b522b36864ed289600ebc"
+    },
+    {
+      "path": "deps/ucrt64/include/libavcodec/mediacodec.h",
+      "type": "text-lf",
+      "sha256": "95f6af31c31a50432bf448bcbe10b2c317cd3a24f35fce6bc3cecbaf1425a1f2"
+    },
+    {
+      "path": "deps/ucrt64/include/libavcodec/packet.h",
+      "type": "text-lf",
+      "sha256": "b64c999e8a5fb4b0ef7e902c2775fa575972736f5662dc9606e6fabba96d73ce"
+    },
+    {
+      "path": "deps/ucrt64/include/libavcodec/qsv.h",
+      "type": "text-lf",
+      "sha256": "e45780237ab0e9ea9ec11aab9f62dfb8b059138f846632ecacdc024db16dfb1b"
+    },
+    {
+      "path": "deps/ucrt64/include/libavcodec/smpte_436m.h",
+      "type": "text-lf",
+      "sha256": "6e5a93aad21b7c098fb8ac5d1e4ba469887f8cfce0eb21762b35c2fd1097f2a8"
+    },
+    {
+      "path": "deps/ucrt64/include/libavcodec/vdpau.h",
+      "type": "text-lf",
+      "sha256": "014ec822b00aa33305d503ea128c04287e7d1265194fda3a91cc00cd2a763272"
+    },
+    {
+      "path": "deps/ucrt64/include/libavcodec/version.h",
+      "type": "text-lf",
+      "sha256": "8915f56c8aaa75779a42480efd7c2e26fb36efa1aa5f535989dd8a853f78b70a"
+    },
+    {
+      "path": "deps/ucrt64/include/libavcodec/version_major.h",
+      "type": "text-lf",
+      "sha256": "35121ed4ad0c5a4785dd4d80a2de618d2d4381ba6430c1cd9853950ce2325650"
+    },
+    {
+      "path": "deps/ucrt64/include/libavcodec/videotoolbox.h",
+      "type": "text-lf",
+      "sha256": "b182be72a4404f99dc761680193f647c47c2a792ab50d975f6d8b75984c6f5b9"
+    },
+    {
+      "path": "deps/ucrt64/include/libavcodec/vorbis_parser.h",
+      "type": "text-lf",
+      "sha256": "57077b2e1d28d42636cab0f69e4b92b1ad64ac2eaa2843c270a6afaf308a76ae"
+    },
+    {
+      "path": "deps/ucrt64/include/libavformat/avformat.h",
+      "type": "text-lf",
+      "sha256": "ab13e8f1d39d3bd11bcb01497e6805df87552061111a33acde250c07719e31df"
+    },
+    {
+      "path": "deps/ucrt64/include/libavformat/avio.h",
+      "type": "text-lf",
+      "sha256": "decd59c038ae476d3531a43fbd001bf812182488e265aa5b7e1d8776f16fde3a"
+    },
+    {
+      "path": "deps/ucrt64/include/libavformat/version.h",
+      "type": "text-lf",
+      "sha256": "b4d35555f67500f72ad0e849276525c816e68178c9f92899307ce81f7d042a4b"
+    },
+    {
+      "path": "deps/ucrt64/include/libavformat/version_major.h",
+      "type": "text-lf",
+      "sha256": "d8eb763c50fc29678ce0c2aa5cdb324d98c4e8f6d49261c2ee00af2f18bc37f2"
+    },
+    {
+      "path": "qa/nvapi-official/amd64/nvapi64.lib",
+      "type": "binary",
+      "sha256": "2c595daa4acbaf2ba7b6d762464184cbbe181473f64e840ff85ae492dadc590b"
+    },
+    {
+      "path": "deps/ucrt64/bin/avcodec-63.dll",
+      "type": "binary",
+      "sha256": "d548edb8c42c4405ac8404d4f1541f972913f0c231a7248384f40d0eb17a2247"
+    },
+    {
+      "path": "deps/ucrt64/bin/avformat-63.dll",
+      "type": "binary",
+      "sha256": "b0af77453762620121f185f1889b09c272b5bd1b2fe61c1a350dc51cb213e007"
+    },
+    {
+      "path": "deps/ucrt64/bin/avutil-61.dll",
+      "type": "binary",
+      "sha256": "3977df081f478203bbb0628b5fd9aa03a3eda4f236fcc3f4555fddd3791cea48"
+    },
+    {
+      "path": "qa/win-dv-sony-hdr-sdk/bin/avcodec-63.dll",
+      "type": "binary",
+      "sha256": "d548edb8c42c4405ac8404d4f1541f972913f0c231a7248384f40d0eb17a2247"
+    },
+    {
+      "path": "qa/win-dv-sony-hdr-sdk/bin/avformat-63.dll",
+      "type": "binary",
+      "sha256": "b0af77453762620121f185f1889b09c272b5bd1b2fe61c1a350dc51cb213e007"
+    },
+    {
+      "path": "qa/win-dv-sony-hdr-sdk/bin/avutil-61.dll",
+      "type": "binary",
+      "sha256": "3977df081f478203bbb0628b5fd9aa03a3eda4f236fcc3f4555fddd3791cea48"
+    },
+    {
+      "path": "mpv-winbuild/hdr210/dv-qa/tvled-v9/build-app.ps1",
+      "type": "text-lf",
+      "sha256": "2c615e4613d800fc5985efebde614abd67f570aefd7e84444325f9914e9f3856"
+    },
+    {
+      "path": "mpv-winbuild/hdr210/dv-qa/tvled-v9/package-v9.py",
+      "type": "text-lf",
+      "sha256": "511a92e91f7017b45114d4fce203d14c3752a8f21fe5a8515a103bd9f2208987"
+    },
+    {
+      "path": "mpv-winbuild/hdr210/dv-qa/tvled-v9/review-package.py",
+      "type": "text-lf",
+      "sha256": "de4f5e4ce113181ba47690685756b5ce19942d5ef3cc4626261b0b0020d48d1d"
+    },
+    {
+      "path": "mpv-winbuild/hdr210/dv-qa/tvled-v9/Invoke-V8NativeLogged.ps1",
+      "type": "text-lf",
+      "sha256": "a12e36771f115b439750338916545751598f843ea56da7593cf2b80bf1e37fa8"
+    },
+    {
+      "path": "mpv-winbuild/hdr210/dv-qa/tvled-v9/prepared-clip.h",
+      "type": "text-lf",
+      "sha256": "7cc079d5b8da9f75aaf2e6db73f2646e89060200457d8230090a05083cc6bf11"
+    },
+    {
+      "path": "mpv-winbuild/hdr210/dv-qa/tvled-v9/adapt-realowner.py",
+      "type": "text-lf",
+      "sha256": "20b18b9a8973b2ea352bb20885c6100cc751442842dc2d86bbb129ecdd03de9d"
+    },
+    {
+      "path": "mpv-winbuild/hdr210/dv-qa/tvled-v9/realowner-compile.cpp",
+      "type": "text-lf",
+      "sha256": "37e39729b83c83170bd9ee7de907762d9553bbb6ddba67b79674227c7708c450"
+    },
+    {
+      "path": "mpv-winbuild/hdr210/dv-qa/tvled-v9/build-retained-locked.ps1",
+      "type": "text-lf",
+      "sha256": "7956b9ca7c8baa1ba7809032e853a03121be0ccbf7dfd5fa0efca634f32c7514"
+    },
+    {
+      "path": "mpv-winbuild/hdr210/dv-qa/tvled-v9/verify-retained-clip.py",
+      "type": "text-lf",
+      "sha256": "b12ddbc2fdf6ebce40c61211b442a565c41f3c1a664f111796daa11f5cfdabf1"
+    },
+    {
+      "path": "mpv-winbuild/hdr210/dv-qa/tvled-v9/candidate-pin.h",
+      "type": "text-lf",
+      "sha256": "db635d1448214ff28c1a717091627eb3f47847c05ecb602f282c41d9d5cb0f3f"
+    },
+    {
+      "path": "mpv-winbuild/hdr210/dv-qa/tvled-v9/candidate-runtime-lock.json",
+      "type": "text-lf",
+      "sha256": "449572738e6b89e5a0bb784ec9b80535e700ced592e709b995425eb9a45d67c6"
+    },
+    {
+      "path": "mpv-winbuild/hdr210/dv-qa/tvled-v9/generate-candidate-pins.py",
+      "type": "text-lf",
+      "sha256": "a9cf8011fb01d7ec1c96085fbf92a05e13b12c1ffd271c3b4459a43aee5d0f63"
+    },
+    {
+      "path": "mpv-winbuild/hdr210/dv-qa/tvled-v9/realowner-candidate.cpp",
+      "type": "text-lf",
+      "sha256": "8043c6e16957517fdca4b6fe19813c57e593d61b02ae5da5be48e1aaffc11a96"
+    },
+    {
+      "path": "mpv-winbuild/hdr210/dv-qa/tvled-v9/build-candidate-locked.ps1",
+      "type": "text-lf",
+      "sha256": "d0998910d7db502204c6f4bf6eeab1ac633cee138812e75c2c803219ee44dc6c"
+    },
+    {
+      "path": "mpv-winbuild/hdr210/dv-qa/tvled-v9/verify-candidate-preflight.py",
+      "type": "text-lf",
+      "sha256": "b3fd6d81a904553a4016aaeaedce00f31ea5fdd76c18efd8dc5acf72f5a09c07"
+    },
+    {
+      "path": "mpv-winbuild/hdr210/dv-qa/tvled-v9/run-candidate-once.ps1",
+      "type": "text-lf",
+      "sha256": "d492576fa9f87138f27758b1cd05f56627a4e3e6a5cf2b5b1b59034e2f0e162a"
+    }
+  ],
+  "toolchain": {
+    "msvc": "14.44.35207",
+    "windowsSdk": "10.0.26100.0",
+    "arch": "x64"
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "artifact": "<local-value>",
+  "app_commit": "<local-value>",
+  "app_inputs": {
+    "lib/services/player/windows_tvled_v9_stream.dart": "<local-value>",
+    "lib/ui/features/local_media/local_media_screen.dart": "<local-value>",
+    "lib/ui/features/startup/cinema_settings.dart": "<local-value>",
+    "lib/ui/navigation/app_router.dart": "<local-value>",
+    "test/ui/local_media/tvled_v9_stream_test.dart": "<local-value>",
+    "test/ui/cinema_settings_test.dart": "<local-value>",
+    "test/ui/display_output_capabilities_test.dart": "<local-value>"
+  },
+  "native_commit": "<local-value>",
+  "native_sha256": "<local-value>",
+  "native_report_sha256": "<local-value>",
+  "engine": "<local-value>",
+  "experimental_only": false,
+  "production_output_enabled": false,
+  "pattern_sha256": "<local-value>",
+  "pattern_reference": "<local-value>"
+}

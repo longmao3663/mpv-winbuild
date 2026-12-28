@@ -4,7 +4,7 @@
 #ifdef TVLED_NATIVE_REVIEW
 #include <type_traits>
 namespace worker_review {
-enum Op:U { Same=1,Timing,Prepared,Mode7Okay,Exact,Prepare,SetMode7,Restore,Disarm,WcgPrepare,WcgRestore };
+enum Op:U { Same=1,Timing,Prepared,Mode7Okay,Exact,Prepare,SetMode7,Restore,Disarm,WcgPrepare,WcgRestore,VerifySDR };
 struct Wire {
     U magic=0x59475631,version=1,op=0,caller=0;
     uint64_t deadline=0;
@@ -41,7 +41,7 @@ static bool pack(Wire &w,const Shot& base,Op op,uint64_t deadline) {
 }
 static bool unpack(const Wire& w,Shot& s) {
     if(w.magic!=0x59475631||w.version!=1||w.count<1||w.count>64||
-       w.gdi[CCHDEVICENAME-1]||w.monitor[127]||!w.display||w.op<Same||w.op>WcgRestore||w.deadline<=GetTickCount64())return false;
+       w.gdi[CCHDEVICENAME-1]||w.monitor[127]||!w.display||w.op<Same||w.op>VerifySDR||w.deadline<=GetTickCount64())return false;
     s.id.source_adapter=w.source_adapter;s.id.target_adapter=w.target_adapter;s.id.source=w.source;s.id.target=w.target;s.id.display=w.display;
     s.id.gdi=w.gdi;s.id.path=w.monitor;s.paths={w.path};
     s.modes.assign(w.modes,w.modes+w.count);s.color=w.color;s.hdr=w.hdr;s.adv=w.adv;s.caps=w.caps;
@@ -52,7 +52,11 @@ static bool do_operation(const Wire &w,Proof& proof){
     Shot base,cur;
     if(!unpack(w,base))return false;
     if(!native_mutators::journal)return false;
-    if(w.op==Restore||w.op==WcgRestore){
+    if(w.op==VerifySDR){
+        InterlockedExchange64(&native_mutators::journal->neutral_verified_tick,0);
+        InterlockedExchange(&proof.started_phase,1200);
+    }
+    if(w.op==Restore||w.op==WcgRestore||w.op==VerifySDR){
         const auto until=std::min(w.deadline,GetTickCount64()+600);
         do{
             if(capture(cur)&&cur.identity){
@@ -76,7 +80,8 @@ static bool do_operation(const Wire &w,Proof& proof){
         case Prepared:return native_mutators::rgb8_full(base,cur)&&cur.hdr.hdrMode==NV_HDR_MODE_OFF;
         case Mode7Okay:return native_mutators::flags()&native_mutators::off_claimed?false:
             (native_mutators::flags()&native_mutators::entered)&&
-            tvled_mode::evaluate(native_mutators::mode_observation(base,cur,true),7)==0;
+            tvled_mode::evaluate(native_mutators::mode_observation(base,cur,true),7,TVLED_V75_FILM_MANUAL==1)==0&&
+            (TVLED_V75_FILM_MANUAL!=1||InterlockedCompareExchange(&native_mutators::journal->mode7_cc_plus_one,0,0)==LONG(cur.color.data.colorimetry+1));
         case Exact:return same_timing(base,cur)&&color_equal(base,cur);
         case WcgPrepare:
             if(lab_baseline(base)!=tvled_lab::Baseline::hdr_42212_wcg_on)return false;
@@ -87,6 +92,15 @@ static bool do_operation(const Wire &w,Proof& proof){
         case Restore:proof.recovery=native_mutators::restore_after_child_exited(base,true,w.deadline,&proof.started_phase,true);
             return proof.recovery.exact&&proof.recovery.failure==tvled_restore::Failure::none;
         case Disarm:return native_mutators::disarm_while_child_held(base,w.deadline,proof.mode_proof);
+        case VerifySDR: {
+            // Reserve cleanup/receipt margin before parent hard wait deadline.
+            InterlockedExchange(&proof.started_phase,1201);
+            const auto now=GetTickCount64();
+            const auto inside=w.deadline>now+300?w.deadline-300:now;
+            bool verified=native_mutators::verify_post_owner_sdr(base,inside,proof.mode_proof);
+            InterlockedExchange(&proof.started_phase,1202);
+            return verified;
+        }
         default:return false;
     }
 }
@@ -98,7 +112,10 @@ static bool parse_handle(const wchar_t *p,HANDLE&h) {
 }
 // In published source no build option may enable actual display mutation.
 static constexpr bool wcg_probe_enabled=false;
-static constexpr bool saved_worker_process=false;
+#ifndef TVLED_V74_LOCAL_MANUAL
+#define TVLED_V74_LOCAL_MANUAL 0
+#endif
+static constexpr bool saved_worker_process=TVLED_V74_LOCAL_MANUAL==1&&v74_live_qualified;
 static bool allow_operation(U op) {
     return saved_worker_process||(wcg_probe_enabled&&(op==WcgPrepare||op==WcgRestore||op==Same||op==Timing||op==Exact));
 }
@@ -111,7 +128,7 @@ static bool allow_operation(U op) {
     auto *view=static_cast<const Wire*>(MapViewOfFile(map_h.h,FILE_MAP_READ,0,0,sizeof(Wire)));
     if(!view)return 64;
     Wire w=*view;UnmapViewOfFile(view);
-    if(!mock&&!allow_operation(w.op))return 64;
+    if(!mock&&(!allow_operation(w.op)||w.op==SetMode7))return 64;
     // Both live caller PID and unexpired lease required. Verify actual executable
     // path of parent matches same restricted guard; handle supplied by parent.
     wchar_t pth[32768],self[32768];DWORD sz=32768;
@@ -133,6 +150,7 @@ static bool allow_operation(U op) {
         proof->success=0;proof->complete=1;UnmapViewOfFile(proof);return 3;
     }
     if(w.op==Prepare||w.op==WcgPrepare)proof->prep.failure=tvled_prepare::Failure::baseline_unqualified;
+    if(w.op==VerifySDR)InterlockedExchange(&proof->started_phase,1199);
     proof->init_status=NvAPI_Initialize();
     if(proof->init_status!=NVAPI_OK){proof->complete=1;UnmapViewOfFile(proof);return 2;}
     HANDLE j=nullptr;
@@ -143,7 +161,10 @@ static bool allow_operation(U op) {
     native_mutators::journal=journal;
     auto ok=do_operation(w,*proof);
     native_mutators::journal=nullptr;UnmapViewOfFile(journal);
-    NvAPI_Unload();proof->success=ok?1:0;proof->complete=1;UnmapViewOfFile(proof);return ok?0:3;
+    if(w.op==VerifySDR)InterlockedExchange(&proof->started_phase,1203);
+    NvAPI_Unload();
+    if(w.op==VerifySDR)InterlockedExchange(&proof->started_phase,1204);
+    proof->success=ok?1:0;proof->complete=1;UnmapViewOfFile(proof);return ok?0:3;
 }
 struct Attr {
     std::vector<char> mem;
@@ -155,7 +176,7 @@ struct Attr {
 [[maybe_unused]] static bool call_worker(const Shot& base,Op operation,uint64_t deadline,HANDLE owned_job,bool mock=false,Proof* copy_out=nullptr,HANDLE journal=nullptr){
     // Separate build-time and runtime capability gates exist. This review source
     // cannot launch destructive API calls or hand out the worker's mapping.
-    if((!allow_operation(operation)&&!mock)||GetTickCount64()>=deadline)return false;
+    if((!allow_operation(operation)&&!mock)||operation==SetMode7||GetTickCount64()>=deadline)return false;
     SECURITY_ATTRIBUTES inheritable{sizeof(inheritable),nullptr,TRUE};
     H map(CreateFileMappingW(INVALID_HANDLE_VALUE,&inheritable,PAGE_READWRITE,0,sizeof(Wire),nullptr));
     if(!map.ok())return false;
@@ -172,31 +193,38 @@ struct Attr {
     auto *pv=static_cast<Proof*>(MapViewOfFile(receipt.h,FILE_MAP_WRITE,0,0,sizeof(Proof)));
     if(!pv)return false;Proof initial;initial.op=operation;*pv=initial;UnmapViewOfFile(pv);
     if(!mock&&!journal)return false;
-    HANDLE handles[]={map.h,parent.h,receipt.h,journal};
-    Attr attr;if(!attr.ptr||!UpdateProcThreadAttribute(attr.ptr,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,handles,(mock?3:4)*sizeof(HANDLE),nullptr,nullptr))return false;
+    std::vector<HANDLE> handles{map.h,parent.h,receipt.h};if(!mock)handles.push_back(journal);
+    STARTUPINFOEXW si{};si.StartupInfo.cb=sizeof(si);
+    trace_inherit(si.StartupInfo,handles);
+    Attr attr;if(!attr.ptr||!UpdateProcThreadAttribute(attr.ptr,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,handles.data(),handles.size()*sizeof(HANDLE),nullptr,nullptr))return false;
     wchar_t self[32768];if(!GetModuleFileNameW(nullptr,self,32768))return false;
     wchar_t arg[160];swprintf_s(arg,L" %ls %llX %llX %llX",
         mock?L"--private-prepare-proof-mock":L"--private-driver-worker",(unsigned long long)(uintptr_t)map.h,(unsigned long long)(uintptr_t)parent.h,(unsigned long long)(uintptr_t)receipt.h);
     std::wstring command=quote(self)+arg;
     if(!mock){wchar_t j[32];swprintf_s(j,L" %llX",(unsigned long long)(uintptr_t)journal);command+=j;}
-    STARTUPINFOEXW si{};si.StartupInfo.cb=sizeof(si);si.lpAttributeList=attr.ptr;
+    si.lpAttributeList=attr.ptr;
     PROCESS_INFORMATION pi{};
     if(!CreateProcessW(self,command.data(),nullptr,nullptr,TRUE,EXTENDED_STARTUPINFO_PRESENT|CREATE_NO_WINDOW|CREATE_SUSPENDED,
        nullptr,qa_root.c_str(),&si.StartupInfo,&pi))return false;
     H p(pi.hProcess),th(pi.hThread);
+    log_owned_role("driver_worker",p.h,pi.dwProcessId,U(operation),mock);
     if(!AssignProcessToJobObject(owned_job,p.h)||ResumeThread(th.h)==DWORD(-1)){
         TerminateProcess(p.h,2);WaitForSingleObject(p.h,2000);return false;}
+    bool verified_sdr=false;
     auto emit_proof=[&](bool exited){
-        if(operation!=Prepare&&operation!=WcgPrepare&&operation!=Restore&&operation!=WcgRestore&&operation!=SetMode7&&operation!=Disarm)return;
+        if(operation!=Prepare&&operation!=WcgPrepare&&operation!=Restore&&operation!=WcgRestore&&operation!=SetMode7&&operation!=Disarm&&operation!=VerifySDR)return;
         auto *r=static_cast<const Proof*>(MapViewOfFile(receipt.h,FILE_MAP_READ,0,0,sizeof(Proof)));
-        if(!r){puts("prepare proof missing");fflush(stdout);return;}
+        if(!r){trace_puts("prepare proof missing");fflush(stdout);return;}
         if(r->magic!=0x59565031||r->op!=operation||!exited||!r->complete){
-            printf("driver proof incomplete last_phase=%ld exited=%d\n",(long)r->started_phase,exited);UnmapViewOfFile(r);fflush(stdout);return;
+            trace_printf("driver proof incomplete last_phase=%ld exited=%d\n",(long)r->started_phase,exited);UnmapViewOfFile(r);fflush(stdout);return;
         }
         if(copy_out)memcpy(copy_out,r,sizeof(Proof));
-        if(operation==SetMode7||operation==Disarm){
+        if(operation==SetMode7||operation==Disarm||operation==VerifySDR){
             const auto& m=r->mode_proof;const auto& p=m.poll;
-            printf("mode proof op=%u set_status=%d elapsed=%llu pre_mask=0x%05X reads=%u first_mask=0x%05X last_mask=0x%05X "
+            verified_sdr=operation==VerifySDR && r->success==1 && r->init_status==NVAPI_OK &&
+                p.exact && !p.fatal && !p.timed_out && !p.last_mask && p.stable>=2 &&
+                tvled_v7::neutral_sdr(p.last);
+            trace_printf("mode proof op=%u set_status=%d elapsed=%llu pre_mask=0x%05X reads=%u first_mask=0x%05X last_mask=0x%05X "
                    "ever_mask=0x%05X stable=%u exact=%u fatal=%u timeout=%u success=%u\n",
                    operation,m.set_status,(unsigned long long)m.elapsed,m.pre_mask,p.reads,p.first_mask,p.last_mask,p.ever_mask,
                    p.stable,p.exact,p.fatal,p.timed_out,r->success);
@@ -208,7 +236,7 @@ struct Attr {
         }
         if(operation==Restore||operation==WcgRestore){
             const auto& a=r->recovery;const auto& b=a.last;
-            printf("restore proof phase=%u failure=%u hdr_set=%d wcg_set=%d timing_set=%d color_set=%d "
+            trace_printf("restore proof phase=%u failure=%u hdr_set=%d wcg_set=%d timing_set=%d color_set=%d "
                    "reads=%u elapsed=%llu health=%u hdr_on=%u wcg=%u active_mode=%u mode=%u "
                    "encoding=%u os_bpc=%u format=%u range=%u nv_bpc=%u timing_match=%u color_match=%u "
                    "wire_restored=%u exact=%u physical_picture_confirmed=false\n",
@@ -218,7 +246,7 @@ struct Attr {
             UnmapViewOfFile(r);fflush(stdout);return;
         }
         const auto& a=r->prep;const auto& b=a.last;
-        printf("prepare proof phase=%u failure=%u windows_set=%d color_set=%d wcg_set=%d nvapi_init=%d reads=%u elapsed=%llu health=%u "
+        trace_printf("prepare proof phase=%u failure=%u windows_set=%d color_set=%d wcg_set=%d nvapi_init=%d reads=%u elapsed=%llu health=%u "
                "dc=%d adv=%d nv_hdr_get=%d nv_color_get=%d hdr_enabled=%u hdr_active=%u advanced_mode=%u mode=%u wcg_supported=%u wcg_user_enabled=%u "
                "os_encoding=%u os_bpc=%u format=%u colorimetry=%u range=%u bpc_enum=%u "
                "desktop=%ux%u signal=%ux%u hz=%u/%u desktop_pixel_format=%u\n",
@@ -236,6 +264,8 @@ struct Attr {
         bool gone=WaitForSingleObject(p.h,1500)==WAIT_OBJECT_0;emit_proof(gone);return false;
     }
     emit_proof(true);DWORD rc=0;if(!GetExitCodeProcess(p.h,&rc))return false;
+    trace_printf("v7.2 process role=driver_worker_exit t=%llu pid=%lu op=%u exit=%lu\n",
+        (unsigned long long)GetTickCount64(),pi.dwProcessId,U(operation),rc);fflush(stdout);
     if(mock){
         auto *r=static_cast<const Proof*>(MapViewOfFile(receipt.h,FILE_MAP_READ,0,0,sizeof(Proof)));if(!r)return false;
         bool correct=rc==3&&r->magic==0x59565031&&r->op==Prepare&&r->complete&&r->prep.phase==tvled_prepare::Phase::hdr_release_wait&&
@@ -243,7 +273,7 @@ struct Attr {
             r->prep.last.nv_mode==2&&r->prep.reads==72;
         UnmapViewOfFile(r);return correct;
     }
-    return rc==0;
+    return rc==0 && (operation!=VerifySDR || verified_sdr);
 }
 } // namespace worker_review
 #endif

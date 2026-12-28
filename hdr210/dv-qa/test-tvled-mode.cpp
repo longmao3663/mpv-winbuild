@@ -71,6 +71,29 @@ int main(){
     {Off o;o.modes[0]=3;auto r=await_off(o,3000);if(r.exact||!r.fatal)return 10;}
     {auto o=good();o.timing_diff=32;if(!evaluate(o,7)||may_disarm_mode7(o))return 11;}
     {auto o=good();o.limited_policy=true;if(may_disarm_mode7(o))return 12;}
+    struct Film:Ops {
+        uint64_t t=0;uint32_t cc=8;bool flap=false,wrong_format=false;
+        uint64_t now()override{return t;}void sleep(uint32_t ms)override{t+=ms;}
+        Observation read()override{auto s=good();s.colorimetry=flap?((t/50)%2?0:8):cc;
+            if(wrong_format)s.color_format=1;return s;}
+    };
+    {Film s;auto r=await_mode7(s,3000,true);if(!r.exact||r.last.colorimetry!=8||r.elapsed<100)return 13;}
+    {Film s;auto r=await_mode7(s,3000);if(r.exact||r.last_mask!=colorimetry)return 14;}
+    {Film s;s.flap=true;auto r=await_mode7(s,3000,true);if(r.exact||!r.timed_out)return 15;}
+    {Film s;s.cc=9;auto r=await_mode7(s,3000,true);if(r.exact||r.last_mask!=colorimetry)return 16;}
+    {Film s;s.wrong_format=true;auto r=await_mode7(s,3000,true);if(r.exact||r.last_mask!=color_format)return 17;}
+    {Film s;s.cc=0;auto r=await_mode7(s,3000,true);if(!r.exact||r.last.colorimetry!=0||r.elapsed<100)return 18;}
+    {auto s=good();s.current_mode=0;s.colorimetry=8;if(evaluate(s,0,true)!=colorimetry)return 19;}
+
+    {Film s;auto r=await_regrant(s,1500,8);if(!r.exact||r.elapsed<300||r.last.colorimetry!=8)return 20;}
+    {Film s;s.cc=0;auto r=await_regrant(s,1500,0);if(!r.exact||r.elapsed<300||r.last.colorimetry!=0)return 21;}
+    {Film s;s.flap=true;auto r=await_regrant(s,1500,8);if(r.exact||!r.fatal)return 22;}
+    {Film s;s.wrong_format=true;auto r=await_regrant(s,1500,8);if(r.exact||!r.fatal)return 23;}
+    {Film s;auto r=await_regrant(s,299,8);if(r.exact||!r.timed_out)return 24;}
+    {Film s;auto r=await_regrant(s,1500,9);if(r.exact||!r.fatal)return 25;}
+    {Film s;auto r=await_mode7(s,1500,true,300);if(!r.exact||r.elapsed<300)return 26;}
+    puts("V77 stable initial/read-only regrant, wrong format/CC, flap and deadline passed 7/7");
+    puts("V7.5 film-only CC0/8 stable binding positive/negative tests: 7/7");
     puts("7 independent OFF/ownership-input and partial-format scenarios passed");
     printf("%zu mode readback tests + deadline and recovery-only predicates passed\n",sizeof(cases)/sizeof(cases[0]));return 0;
 }

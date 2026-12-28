@@ -3,6 +3,7 @@
 #pragma once
 #include <algorithm>
 #include <cstdint>
+#include <string>
 namespace tvled_mode {
 enum Failure:uint32_t {
     capture=1u<<0,identity=1u<<1,timing=1u<<2,advanced_api=1u<<3,nv_hdr_api=1u<<4,nv_color_api=1u<<5,
@@ -26,7 +27,7 @@ struct Observation {
     uint64_t pixel_rate=0;
     uint32_t adapter_hi=0,adapter_lo=0,source_id=0,target_id=0,nv_display=0;
 };
-inline uint32_t evaluate(const Observation& s,uint32_t wanted_mode){
+inline uint32_t evaluate(const Observation& s,uint32_t wanted_mode,bool film_experiment=false){
     uint32_t f=0;
     if(!s.captured||s.dc!=0)f|=capture;
     if(!s.identity_known||!s.identity_match||!s.target_qualifies)f|=identity;
@@ -41,7 +42,7 @@ inline uint32_t evaluate(const Observation& s,uint32_t wanted_mode){
     if(s.os_encoding!=0)f|=os_encoding;
     if(s.os_bpc!=8)f|=os_bpc;
     if(s.color_format!=0)f|=color_format;
-    if(s.colorimetry!=0)f|=colorimetry;
+    if(s.colorimetry!=0&&!(film_experiment&&wanted_mode==7&&s.colorimetry==8))f|=colorimetry;
     if(s.color_range!=0)f|=color_range;
     if(s.color_bpc!=2)f|=color_bpc;
     if(s.current_mode!=wanted_mode)f|=hdr_mode;
@@ -105,24 +106,51 @@ inline PollResult await_off(Ops&o,uint64_t deadline){
     }
     r.timed_out=!r.exact&&!r.fatal;r.elapsed=o.now()-start;return r;
 }
-inline PollResult await_mode7(Ops&o,uint64_t deadline){
+inline PollResult await_mode7(Ops&o,uint64_t deadline,bool film_experiment=false,uint64_t minimum_stable=100){
     PollResult r;const auto start=o.now();
     const auto until=std::min(deadline,start+2000);
-    uint64_t stable_since=0;
+    uint64_t stable_since=0;uint32_t previous_color=~0u;
     while(o.now()<until){
-        auto s=o.read();auto mask=evaluate(s,7);
+        auto s=o.read();auto mask=evaluate(s,7,film_experiment);
         if(!r.reads){r.first=s;r.first_mask=mask;}
         ++r.reads;r.last=s;r.last_mask=mask;r.ever_mask|=mask;
         if(o.now()>=until){r.timed_out=true;break;}
         if(fail_immediately(s)){r.fatal=true;break;}
         if(mask==0){
-            if(!r.stable)stable_since=o.now();
-            ++r.stable;
-            if(r.stable>=2&&o.now()-stable_since>=100){r.exact=true;break;}
+            if(!r.stable||previous_color!=s.colorimetry){r.stable=0;stable_since=o.now();}
+            ++r.stable;previous_color=s.colorimetry;
+            if(r.stable>=2&&o.now()-stable_since>=minimum_stable){r.exact=true;break;}
         }else r.stable=0;
         o.sleep(50);
     }
     if(!r.exact&&!r.fatal)r.timed_out=true;
     r.elapsed=o.now()-start;return r;
 }
+
+inline bool valid_hold(const std::string& line,const std::string& nonce,uint32_t old_cc,bool used){
+    if(used||nonce.empty()||(old_cc!=0&&old_cc!=8))return false;
+    return line=="HOLD "+nonce+" 1 "+std::to_string(old_cc==0?8:0);
+}
+// V77: a child still has zero commits and requests the sole replacement
+// value. No alternate or incomplete sample may satisfy this narrower gate.
+inline PollResult await_regrant(Ops&o,uint64_t deadline,uint32_t candidate){
+    PollResult r;const uint64_t start=o.now(),until=std::min(deadline,start+1200);
+    if(candidate!=0&&candidate!=8){r.fatal=true;return r;}
+    uint64_t stable_since=0;
+    while(o.now()<until){
+        auto obs=o.read();auto mask=evaluate(obs,7,true);
+        if(obs.colorimetry!=candidate)mask|=colorimetry;
+        if(!r.reads){r.first=obs;r.first_mask=mask;}
+        ++r.reads;r.last=obs;r.last_mask=mask;r.ever_mask|=mask;
+        if(mask){r.fatal=true;break;}
+        if(o.now()>=until)break;
+        if(!r.stable)stable_since=o.now();
+        ++r.stable;
+        if(r.stable>=2&&o.now()-stable_since>=300){r.exact=true;break;}
+        o.sleep(50);
+    }
+    r.timed_out=!r.exact&&!r.fatal;r.elapsed=o.now()-start;
+    return r;
+}
+
 }
