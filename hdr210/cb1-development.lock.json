@@ -13,23 +13,23 @@
     "libplacebo": {
       "repository": "https://github.com/longmao3663/libplacebo",
       "branch": "br_dev_dv",
-      "revision": "dc5d2f9f9d6545881e1bb16f915c92c1eb04ca81",
+      "revision": "71062febe79187d8c73595a6600b292df6fe64db",
       "path": "ports/libplacebo-cb1",
-      "tree": "24a65bf2f97f00973a8ea67ae86d902c71656036"
+      "tree": "90cc4bfc01bd9faccb6254eb474d4f346c53ad46"
     },
     "cb1": {
       "repository": "https://github.com/longmao3663/CB1",
       "branch": "br_dev_dv",
-      "revision": "82928e34f3af74bcb46b4f0b35d45fb3c4c5c7c5",
+      "revision": "a25c9470f62aba1340bb5a9836a0e8a1d37126d7",
       "path": "src/cb1",
-      "tree": "899e622d0541dfe7ab4b88d423aa866344b1253d"
+      "tree": "00c38d929becee75d82b6f0d9ef3fea9f0a26636"
     },
     "mpv": {
       "repository": "https://github.com/longmao3663/mpv",
       "branch": "br_dev_dv",
-      "revision": "a424596007476396790d057cbcd521b1b8659014",
+      "revision": "fef1d5d9587c12a1ce381b8ae8c6981bbaaab803",
       "path": "ports/mpv-cb1",
-      "tree": "685f2a2b02c439173b7a271a4eab68d310d36c20"
+      "tree": "d17ed1b58b8007d9e76c0fc780ecffc6fb49b9e5"
     }
   },
   "libplacebo_submodules": {

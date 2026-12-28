@@ -26,6 +26,23 @@ See both JSON locks for exact revisions, submodules and x86-64 ABI receipts.
 Retain the upstream licenses and notices. The external HDR210 SDK is a separate,
 authorized dependency; the builders never fetch or export its source or binary.
 
+## Building the unified V9 source on Linux
+
+Use `cb1-development.lock.json` for the Linux CB1-enabled application stack.
+The source revisions and trees of mpv, libplacebo and CB1 follow the V9
+integration; the FFmpeg revision, submodule pins, runtime ABI and Lua/menu
+hashes remain unchanged. Stage both the embedded (no Lua) libmpv SDK and the
+native worker (CLI/Lua). The application's copy of this public lock must match
+byte-for-byte before either SDK is staged; regenerate the consumer's runtime
+contract rather than bypassing its source or ABI checks. For the earlier Linux
+lock, use the version in this repository at `e9966186`.
+
+The vendored Kodi TV-led bridge, D3D11 carrier and WASAPI endpoint are Windows
+paths. They are not dependencies of Linux Native, CB1 or MADVR playback.
+Building or playing back on Linux does not qualify physical Windows TV-led
+entry, A/V synchronization or HDMI restoration. Keep the stable and stock
+profiles separate from this development lock.
+
 ## Build
 
 Prerequisites: supported x86_64 Linux development toolchain, Meson/Ninja,
@@ -54,6 +71,7 @@ python3 hdr210/build-cb1-linux.py --root "$ROOT" --stage core --jobs 2 \
 # Build authorized external HDR210 against $ROOT/ports/deps-libplacebo-cb1.
 # Its Linux ABI receipt must exactly match the custom provider.
 python3 hdr210/build-cb1-linux.py --root "$ROOT" --stage mpv --jobs 2 --hdr210-sdk "$MATCHED_CB1_HDR210"
+python3 hdr210/build-cb1-linux.py --root "$ROOT" --stage embedded --jobs 2 --hdr210-sdk "$MATCHED_CB1_HDR210"
 python3 hdr210/build-cb1-linux.py --root "$ROOT" --stage preflight --hdr210-sdk "$MATCHED_CB1_HDR210"
 ```
 
