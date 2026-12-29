@@ -71,7 +71,7 @@ def main():
     report.update(sources=heads,native_receipt_sha256=digest(job/"receipt.json"),native_sdk_manifest_sha256=pin)
     save()
     env=os.environ.copy()
-    env["PATH"]=str(Path(env["SystemRoot"])/"System32")
+    env["PATH"]=str(Path(os.environ["SystemRoot"])/"System32")
     # Builder checker is maintained separately from the frozen build commit;
     # it reads and verifies actual job bytes, never rebuilds or changes them.
     checker=Path(__file__).with_name("hdr210")/"check-dv-windows.py"
