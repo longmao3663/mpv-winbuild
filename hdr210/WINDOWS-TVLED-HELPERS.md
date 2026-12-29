@@ -101,9 +101,9 @@ ae0922bcb5b4e89767f35a907087649157d6b64098446f88195fc7f348aa40a8.
 It is external input, not a locally compiled native DLL; do not copy
 an old QA helper or publish the local SDK inventory/archives.
 
-\`\`\`powershell
+```powershell
 python -B src/mpv-winbuild/windows_tvled_helpers.py --builder src/mpv-winbuild --mpv src/mpv --cb1 src/cb1 --native-job out/windows-x64/qa/build/<id> --video-job out/windows-x64/qa/tvled-video-001 --nvapi-sdk deps/offline-archives/nvapi-sdk --job out/windows-x64/qa/tvled-hosts-001
-\`\`\`
+```
 
 The earlier video job must match the native receipt and the current vendor
 manifest; imported objects and libraries are checked by SHA. The script
