@@ -10,9 +10,20 @@ ccdir=$(cygpath -au "$5")
 make_exe=$(cygpath -au "$6")
 nasmdir=$(cygpath -au "$7")
 jobs="$8"
+bluray=""
+if [[ $# -ge 9 && -n "$9" ]]; then bluray=$(cygpath -am "$9"); fi
 export PATH="$ccdir:/usr/bin:$(dirname "$make_exe"):$(cygpath -au "$pl/bin"):$(cygpath -au "$dep/bin"):$nasmdir"
 export PKG_CONFIG_PATH="$pl/lib/pkgconfig;$dep/lib/pkgconfig"
+if [[ -n "$bluray" ]]; then
+    export PATH="$(cygpath -au "$bluray/bin"):$PATH"
+    export PKG_CONFIG_PATH="$bluray/lib/pkgconfig;$PKG_CONFIG_PATH"
+fi
 export PKG_CONFIG_LIBDIR="$PKG_CONFIG_PATH"
+if [[ -n "$bluray" ]]; then
+    pc="$(cygpath -au "$dep/bin/pkgconf.exe")"
+    [[ "$("$pc" --modversion libbluray)" == 1.5.2 ]]
+    [[ "$("$pc" --variable=pcfiledir libbluray)" == "$bluray/lib/pkgconfig" ]]
+fi
 export LC_ALL=C
 args=(--target-os=mingw32 --arch=x86_64 --cc=gcc --cxx=g++
  --disable-debug --disable-doc --disable-stripping --disable-static --enable-shared
@@ -29,6 +40,6 @@ args=(--target-os=mingw32 --arch=x86_64 --cc=gcc --cxx=g++
  --enable-swresample --enable-vulkan --enable-zlib --enable-libvpl --enable-liblc3
  --enable-libplacebo --enable-librav1e --enable-librsvg --enable-libsvtav1 --enable-whisper)
 bash "$src/configure" "--prefix=$dest" "--pkg-config=$(cygpath -au "$dep/bin/pkgconf.exe")" \
- "--extra-cflags=-I$pl/include -I$dep/include" "--extra-ldflags=-L$pl/lib -L$dep/lib" "--logfile=config.log" "${args[@]}"
+ "--extra-cflags=${bluray:+-I$bluray/include }-I$pl/include -I$dep/include" "--extra-ldflags=${bluray:+-L$bluray/lib }-L$pl/lib -L$dep/lib" "--logfile=config.log" "${args[@]}"
 "$make_exe" "-j$jobs"
 "$make_exe" install
