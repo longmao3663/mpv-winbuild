@@ -63,5 +63,8 @@ bash "$src/configure" "--prefix=$dest" "--pkg-config=$(cygpath -au "$dep/bin/pkg
  "--extra-cflags=${bluray:+-I$bluray/include }-I$pl/include -I$dep/include" "--extra-ldflags=${bluray:+-L$bluray/lib }-L$pl/lib -L$dep/lib" "--logfile=config.log" "${args[@]}"
 fi
 [[ "$mode" != configure-only ]] || exit 0
-"$make_exe" "-j$jobs"
-"$make_exe" install
+# FFmpeg common.mak derives LDXX from CXX rather than an --ldxx option.
+# Apply the same lock to C++ link invocations without serializing C++ compilation.
+ldxx="LDXX=/usr/bin/flock -x -w 900 $link_lock g++"
+"$make_exe" "-j$jobs" "$ldxx"
+"$make_exe" install "$ldxx"
