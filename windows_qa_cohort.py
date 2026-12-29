@@ -36,19 +36,26 @@ def workflow(root,out,a,heads,paths):
         info["helpers_receipt_sha256"]=digest(runroot/"helpers"/"receipt.json")
         step("direct-sdk-app",lambda:appbuild(root,out,a,heads,paths))
         step("app-identity",lambda:verify_app(out,heads))
-        tag=json.loads((out/"app-latest.json").read_text())["id"]
-        job=inside(out,Path("build")/("app-"+tag)); ar=json.loads((job/"receipt.json").read_text())
+        from windows_short_app import resolve_job
+        job=resolve_job(out); ar=json.loads((job/"receipt.json").read_text())
         if ar["native_id"]!=native.name or ar["native_receipt_sha256"]!=info["native_receipt_sha256"]:raise ValueError("Application linked a different native job")
         release=job/"src"/"build/windows/x64/runner/Release"; app=job/"src"; scripts=app/"scripts/windows"
-        info["app"]=job.name;info["app_receipt_sha256"]=digest(job/"receipt.json")
-        for target in ("verify_bundle_contract","verify_identity_contract"):
-            step(target,lambda target=target:run([tool("dart.bat"),"run",scripts/(target+".dart"),"--native-qa",release,sdk,sha,job/"receipt.json"],env,log,app))
-        step("verify_dv_runtime_abi",lambda:run([sys.executable,"-B",scripts/"verify_dv_runtime_abi.py",release],env,log,app))
-        step("check-dv-windows",lambda:run([sys.executable,"-B",paths["mpv-winbuild"]/"hdr210/check-dv-windows.py","--sdk",sdk,"--native-qa","--manifest-sha256",sha],env,log))
-        verify_args=[sys.executable,"-B",paths["mpv-winbuild"]/"windows_acceptance.py","--native-job",native,"--app-job",job,"--app-source",paths["yuplayer"],
-            "--mpv-source",paths["mpv"],"--cb1-source",paths["cb1"],"--fixture-root",a.fixture_root,"--output",runroot/"baseline"]
-        for case in ("W01","W02","W19","W20","W21","C32-W18"):verify_args.extend(["--case",case])
-        step("windows-applicable-baseline",lambda:run(verify_args,env,log))
+        info["app"]=job.relative_to(root).as_posix();info["app_receipt_sha256"]=digest(job/"receipt.json")
+        if not getattr(a,"basic",False):
+            for target in ("verify_bundle_contract","verify_identity_contract"):
+                step(target,lambda target=target:run([tool("dart.bat"),"run",scripts/(target+".dart"),"--native-qa",release,sdk,sha,job/"receipt.json"],env,log,app))
+            step("verify_dv_runtime_abi",lambda:run([sys.executable,"-B",scripts/"verify_dv_runtime_abi.py",release],env,log,app))
+            step("check-dv-windows",lambda:run([sys.executable,"-B",paths["mpv-winbuild"]/"hdr210/check-dv-windows.py","--sdk",sdk,"--native-qa","--manifest-sha256",sha],env,log))
+        if getattr(a,"basic",False):
+            verify_args=[sys.executable,"-B",paths["mpv-winbuild"]/"windows_basic_acceptance.py","--workspace",root,"--native-job",native,
+                "--app-job",job,"--fixture-root",a.fixture_root,"--output",runroot/"basic"]
+            for repo,path in paths.items():verify_args.extend(["--repo",f"{repo}={path}"])
+            step("windows-basic-playback",lambda:run(verify_args,env,log))
+        else:
+            verify_args=[sys.executable,"-B",paths["mpv-winbuild"]/"windows_acceptance.py","--native-job",native,"--app-job",job,"--app-source",paths["yuplayer"],
+                "--mpv-source",paths["mpv"],"--cb1-source",paths["cb1"],"--fixture-root",a.fixture_root,"--output",runroot/"baseline"]
+            for case in ("W01","W02","W19","W20","W21","C32-W18"):verify_args.extend(["--case",case])
+            step("windows-applicable-baseline",lambda:run(verify_args,env,log))
         attest_selected(paths,heads); info["safer_run_path"]=str(release/"YUPlayer.exe");info["state"]="passed";save(receipt,info)
         print("Validated manual-update runtime, no physical HDMI:",release/"YUPlayer.exe")
     except BaseException as e:

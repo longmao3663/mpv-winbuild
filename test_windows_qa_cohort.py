@@ -7,12 +7,12 @@ from windows_qa_cohort import workflow
 class Cycle(unittest.TestCase):
  def setUp(self):
   self.tt=tempfile.TemporaryDirectory();self.addCleanup(self.tt.cleanup);self.root=Path(self.tt.name).resolve();self.out=self.root/"out";self.out.mkdir()
-  self.n=self.out/"native"; self.n.mkdir(); self.a=self.out/"build/app-1";self.a.mkdir(parents=True)
+  self.n=self.out/"native"; self.n.mkdir(); self.a=self.out/"build/app-20261229-010101-a0a0a0";self.a.mkdir(parents=True)
   self.nr={"native_sdk":{"manifest_sha256":"a"*64}}
   (self.n/"receipt.json").write_text(json.dumps(self.nr))
   from windows_sdk_contract import digest
   ar={"native_id":self.n.name,"native_receipt_sha256":digest(self.n/"receipt.json")}
-  (self.a/"receipt.json").write_text(json.dumps(ar));(self.out/"app-latest.json").write_text('{"id":"1"}')
+  (self.a/"receipt.json").write_text(json.dumps(ar));(self.out/"app-latest.json").write_text('{"id":"20261229-010101-a0a0a0"}')
   self.aargs=argparse.Namespace(source_ffmpeg=True,reuse_root=None,sdk_archive=None,sdk_lock=None,nvapi_sdk=self.root,
         fel_fixture=self.root/"synthetic.mp4",fixture_root=self.root,jobs=2)
   self.aargs.fel_fixture.write_bytes(b"synthetic")

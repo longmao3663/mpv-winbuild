@@ -85,6 +85,10 @@ def build(root,out,a,heads,paths=None):
     from windows_dependencies import verify as verify_deps, prefix_probe
     paths=paths or {n:root/"src"/n for n in REPOS}
     if a.reuse_root and a.deps_root:raise ValueError("choose only one dependency mode")
+    reuse_current=getattr(a,"reuse_current_producers",None)
+    if reuse_current and (a.reuse_root or not a.source_ffmpeg or a.incremental or a.reconfigure or not a.current_producer_receipt_sha256):
+        raise ValueError("Explicit current source producer reuse requires verified dependency pack, source graph and receipt SHA; excludes cache/legacy modes")
+    if not reuse_current and getattr(a,"current_producer_receipt_sha256",None):raise ValueError("Current producer receipt SHA requires an origin job")
     if a.reuse_root:
         deps=(Path(a.reuse_root)/"deps").resolve(strict=True)
         provenance={"mode":"legacy-explicit","source_build_acceptance":False}
@@ -189,46 +193,75 @@ def build(root,out,a,heads,paths=None):
            "--libdir=lib","--bindir=bin","-Ddefault_library=shared","-Dtests=false","-Ddemos=false",
            "-Dglslang=disabled","-Dunwind=disabled","-Dvulkan=enabled","-Dd3d11=enabled","-Dopengl=enabled","-Dvk-proc-addr=enabled","-Dgl-proc-addr=enabled",
            "-Dshaderc=enabled","-Dlcms=enabled","-Ddovi=enabled","-Dlibdovi=enabled","-Dxxhash=enabled")
-        if increment:
-            fresh,lp_receipt=build_lp(inc/"libplacebo",paths["libplacebo"],native,options,identity,meson,ninja,env,run,log,a.jobs,a.reconfigure)
-            receipt["incremental_producers"]["libplacebo"]=lp_receipt
-            if not lp_receipt["setup_required"]:receipt["rebuilt"].remove("libplacebo")
-        else:
-            fresh=prefix/"libplacebo"; lpb=job/"libplacebo"
-            go(meson,"setup",lpb,paths["libplacebo"],"--native-file",native,f"--prefix={fresh}",*options)
-            go(ninja,"-C",lpb,"-j",a.jobs,"install")
-        lp=fresh;bins.insert(0,lp/"bin");env["PATH"]=str(lp/"bin")+os.pathsep+env["PATH"]
-        env["PKG_CONFIG_PATH"]=str(lp/"lib/pkgconfig")+os.pathsep+env["PKG_CONFIG_PATH"];env["PKG_CONFIG_LIBDIR"]=env["PKG_CONFIG_PATH"]
-        if a.source_ffmpeg:
-            from windows_bluray import build_bluray
-            bd=prefix/"libbluray"
-            if increment:
-                bd,receipt["libbluray_from_source"],bd_receipt=build_bd(inc/"libbluray",paths["libbluray"],native,identity,meson,ninja,env,run,log,a.jobs,a.reconfigure)
-                receipt["incremental_producers"]["libbluray"]=bd_receipt
-            else:
-                receipt["libbluray_from_source"]=build_bluray(paths["libbluray"],job/"libbluray",bd,native,meson,ninja,env,log,a.jobs,run)
-            bins.insert(0,bd/"bin");env["PATH"]=str(bd/"bin")+os.pathsep+env["PATH"]
-            env["PKG_CONFIG_PATH"]=str(bd/"lib/pkgconfig")+os.pathsep+env["PKG_CONFIG_PATH"];env["PKG_CONFIG_LIBDIR"]=env["PKG_CONFIG_PATH"]
-            resolved=Path(sp.check_output([pc,"--variable=pcfiledir","libbluray"],env=env,text=True).strip()).resolve()
-            if resolved!=(bd/"lib/pkgconfig").resolve():raise ValueError("pkgconf did not select source-built Blu-ray")
-            receipt["reused"].remove("libbluray runtime ABI")
-            if not increment or not bd_receipt["reused"]:receipt["rebuilt"].insert(1,"libbluray+libudfread")
+        if reuse_current:
+            from windows_current_producers import import_current
+            from windows_cohort import pkgconfig_view
             bash=regular(Path(a.msys_root).resolve()/"usr/bin/bash.exe")
             make=up.parent/"msys-tools/usr/bin/make.exe"
             if not make.is_file():make=regular(bash.with_name("make.exe"))
-            nasm=tool("nasm.exe"); ff=prefix/"ffmpeg"; ffb=job/"ffmpeg"
-            child=env.copy();child["MSYSTEM"]="UCRT64";child["CHERE_INVOKING"]="1"
+            nasm=tool("nasm.exe")
+            lp,bd,ff,current=import_current(reuse_current,a.current_producer_receipt_sha256,job,paths,heads,deps,provenance,tools,gcc,make,nasm,F.parent)
+            receipt["verified_current_source_producers"]=current
+            receipt["ffmpeg_from_source"]=current["ffmpeg_from_source"]
+            receipt["libbluray_from_source"]=current["libbluray_from_source"]
+            receipt["builder_files"]["windows_current_producers.py"]=digest(F.with_name("windows_current_producers.py"))
+            receipt["rebuilt"].remove("libplacebo")
+            receipt["reused"].remove("FFmpeg development libraries");receipt["reused"].remove("libbluray runtime ABI")
+            receipt["reused"].append("Verified current-source FFmpeg/libbluray/libplacebo products (no old V8)")
+            views=[]; receipt["current_job_pkgconfig"]={}
+            # On imported metadata retain the original verified byte copy,
+            # but select a separate explicit current-job pkg-config view.
+            for kind,new in (("ffmpeg",ff),("libbluray",bd),("libplacebo",lp)):
+                view=job/"pkgconfig"/kind
+                receipt["current_job_pkgconfig"][kind]=pkgconfig_view(Path(reuse_current)/"prefix"/kind,new,view);views.append(view)
+            bins=[ff/"bin",bd/"bin",lp/"bin",*bins]
+            env["PATH"]=os.pathsep.join(map(str,(ff/"bin",bd/"bin",lp/"bin")))+os.pathsep+env["PATH"]
+            env["PKG_CONFIG_PATH"]=os.pathsep.join(map(str,(cb/"lib/pkgconfig",*views,lua/"lib/pkgconfig",up/"lib/pkgconfig")))
+            env["PKG_CONFIG_LIBDIR"]=env["PKG_CONFIG_PATH"]
+            for name,expected in (("libavcodec",ff),("libavformat",ff),("libavutil",ff),("libswscale",ff),("libswresample",ff),("libbluray",bd),("libplacebo",lp)):
+                found=Path(sp.check_output([pc,"--variable=prefix",name],env=env,text=True).strip()).resolve()
+                if found!=expected:raise ValueError("Imported source package points outside current job: "+name)
+        else:
             if increment:
-                ff,ff_receipt=build_ff(inc/"ffmpeg",paths["ffmpeg"],identity,roots,files,bash,F.with_name("windows_ffmpeg.sh"),up,lp,gcc,make,nasm,a.jobs,bd,cache_exe,child,run,log,{"ffmpeg":heads["ffmpeg"]},a.reconfigure)
-                receipt["incremental_producers"]["ffmpeg"]=ff_receipt
+                fresh,lp_receipt=build_lp(inc/"libplacebo",paths["libplacebo"],native,options,identity,meson,ninja,env,run,log,a.jobs,a.reconfigure)
+                receipt["incremental_producers"]["libplacebo"]=lp_receipt
+                if not lp_receipt["setup_required"]:receipt["rebuilt"].remove("libplacebo")
             else:
-                ffb.mkdir()
-                run([bash,"--noprofile","--norc",F.with_name("windows_ffmpeg.sh").as_posix(),paths["ffmpeg"],ff,up,lp,gcc.parent,make,nasm.parent,a.jobs,bd,*( [cache_exe] if cache_exe else [] )],child,log,ffb)
-            bins.insert(0,ff/"bin");env["PATH"]=str(ff/"bin")+os.pathsep+env["PATH"]
-            env["PKG_CONFIG_PATH"]=str(ff/"lib/pkgconfig")+os.pathsep+env["PKG_CONFIG_PATH"];env["PKG_CONFIG_LIBDIR"]=env["PKG_CONFIG_PATH"]
-            receipt["reused"].remove("FFmpeg development libraries")
-            if not increment or not ff_receipt["configure_hit"]:receipt["rebuilt"].insert(1,"ffmpeg")
-            receipt["ffmpeg_from_source"]={"revision":heads["ffmpeg"],"configure_script_sha256":digest(F.with_name("windows_ffmpeg.sh")),"compiler_sha256":digest(gcc),"make_sha256":digest(make),"nasm_sha256":digest(nasm)}
+                fresh=prefix/"libplacebo"; lpb=job/"libplacebo"
+                go(meson,"setup",lpb,paths["libplacebo"],"--native-file",native,f"--prefix={fresh}",*options)
+                go(ninja,"-C",lpb,"-j",a.jobs,"install")
+            lp=fresh;bins.insert(0,lp/"bin");env["PATH"]=str(lp/"bin")+os.pathsep+env["PATH"]
+            env["PKG_CONFIG_PATH"]=str(lp/"lib/pkgconfig")+os.pathsep+env["PKG_CONFIG_PATH"];env["PKG_CONFIG_LIBDIR"]=env["PKG_CONFIG_PATH"]
+            if a.source_ffmpeg:
+                from windows_bluray import build_bluray
+                bd=prefix/"libbluray"
+                if increment:
+                    bd,receipt["libbluray_from_source"],bd_receipt=build_bd(inc/"libbluray",paths["libbluray"],native,identity,meson,ninja,env,run,log,a.jobs,a.reconfigure)
+                    receipt["incremental_producers"]["libbluray"]=bd_receipt
+                else:
+                    receipt["libbluray_from_source"]=build_bluray(paths["libbluray"],job/"libbluray",bd,native,meson,ninja,env,log,a.jobs,run)
+                bins.insert(0,bd/"bin");env["PATH"]=str(bd/"bin")+os.pathsep+env["PATH"]
+                env["PKG_CONFIG_PATH"]=str(bd/"lib/pkgconfig")+os.pathsep+env["PKG_CONFIG_PATH"];env["PKG_CONFIG_LIBDIR"]=env["PKG_CONFIG_PATH"]
+                resolved=Path(sp.check_output([pc,"--variable=pcfiledir","libbluray"],env=env,text=True).strip()).resolve()
+                if resolved!=(bd/"lib/pkgconfig").resolve():raise ValueError("pkgconf did not select source-built Blu-ray")
+                receipt["reused"].remove("libbluray runtime ABI")
+                if not increment or not bd_receipt["reused"]:receipt["rebuilt"].insert(1,"libbluray+libudfread")
+                bash=regular(Path(a.msys_root).resolve()/"usr/bin/bash.exe")
+                make=up.parent/"msys-tools/usr/bin/make.exe"
+                if not make.is_file():make=regular(bash.with_name("make.exe"))
+                nasm=tool("nasm.exe"); ff=prefix/"ffmpeg"; ffb=job/"ffmpeg"
+                child=env.copy();child["MSYSTEM"]="UCRT64";child["CHERE_INVOKING"]="1"
+                if increment:
+                    ff,ff_receipt=build_ff(inc/"ffmpeg",paths["ffmpeg"],identity,roots,files,bash,F.with_name("windows_ffmpeg.sh"),up,lp,gcc,make,nasm,a.jobs,bd,cache_exe,child,run,log,{"ffmpeg":heads["ffmpeg"]},a.reconfigure)
+                    receipt["incremental_producers"]["ffmpeg"]=ff_receipt
+                else:
+                    ffb.mkdir()
+                    run([bash,"--noprofile","--norc",F.with_name("windows_ffmpeg.sh").as_posix(),paths["ffmpeg"],ff,up,lp,gcc.parent,make,nasm.parent,a.jobs,bd,*( [cache_exe] if cache_exe else [] )],child,log,ffb)
+                bins.insert(0,ff/"bin");env["PATH"]=str(ff/"bin")+os.pathsep+env["PATH"]
+                env["PKG_CONFIG_PATH"]=str(ff/"lib/pkgconfig")+os.pathsep+env["PKG_CONFIG_PATH"];env["PKG_CONFIG_LIBDIR"]=env["PKG_CONFIG_PATH"]
+                receipt["reused"].remove("FFmpeg development libraries")
+                if not increment or not ff_receipt["configure_hit"]:receipt["rebuilt"].insert(1,"ffmpeg")
+                receipt["ffmpeg_from_source"]={"revision":heads["ffmpeg"],"configure_script_sha256":digest(F.with_name("windows_ffmpeg.sh")),"compiler_sha256":digest(gcc),"make_sha256":digest(make),"nasm_sha256":digest(nasm)}
         shader_args=[]
         if getattr(a,"incremental",False):
             if not (paths["hdr210-gpu"]/"tools/spirv_cache.py").is_file():raise ValueError("selected HDR210 source has no verified shader cache")
@@ -336,7 +369,8 @@ def build(root,out,a,heads,paths=None):
 def appbuild(root,out,a,heads,paths):
     """Compile fresh app in isolation using its own CMake pin; do not rebrand an SDK."""
     src=paths["yuplayer"]; runid=datetime.datetime.now().strftime("%Y%m%d-%H%M%S")+"-"+uuid.uuid4().hex[:6]
-    job=inside(out,Path("build")/("app-"+runid)); job.mkdir(parents=True)
+    from windows_short_app import allocate
+    job,app_pointer=allocate(root,out,runid)
     log=job/"build.log"; checkout=job/"src"; env=os.environ.copy()
     archive=regular(Path(a.sdk_archive).resolve()) if a.sdk_archive else None
     lockfile=regular(Path(a.sdk_lock).resolve()) if a.sdk_lock else None
@@ -347,7 +381,7 @@ def appbuild(root,out,a,heads,paths):
     for key in ("FLYNARWHAL_LOCAL_LIBMPV_SDK","FLYNARWHAL_LOCAL_LIBMPV_ARCHIVE","FLYNARWHAL_V8_COMPILE_ONLY_LOCK","FLYNARWHAL_NATIVE_QA_SDK","FLYNARWHAL_NATIVE_QA_MANIFEST_SHA256"):
         env.pop(key,None)
     env.update(PUB_CACHE=str(Path(a.pub_cache).resolve(strict=True)),FLUTTER_SUPPRESS_ANALYTICS="true",DART_SUPPRESS_ANALYTICS="true")
-    receipt={"schema":2,"id":runid,"state":"building","sources":heads,"physical_output_tested":False,"all_components_rebuilt":False}
+    receipt={"schema":2,**app_pointer,"state":"building","sources":heads,"physical_output_tested":False,"all_components_rebuilt":False}
     if archive:
         if a.native:raise ValueError("native builds cannot take an SDK archive or overlay historical DLLs")
         archive_sha=digest(archive)
@@ -375,7 +409,7 @@ def appbuild(root,out,a,heads,paths):
             run([sys.executable,"-B",checkout/"scripts/windows/verify_native_qa_sdk.py",n/"sdk",manifest_sha,"--bundle",release],env,log,release)
         receipt.update(state="passed",engine=mode,run_path=str(exe),artifacts={p.relative_to(job).as_posix():digest(p) for p in release.rglob("*") if p.is_file()})
         attest_selected(paths,heads)
-        save(job/"receipt.json",receipt);save(out/"app-latest.json",{"id":runid});print("Application ("+mode+"):",exe)
+        save(job/"receipt.json",receipt);save(out/"app-latest.json",app_pointer);print("Application ("+mode+"):",exe)
     except BaseException as e:
         receipt.update(state="failed",error=str(e));save(job/"receipt.json",receipt);raise
 def verified(out,heads):
@@ -391,9 +425,8 @@ def verified(out,heads):
         verify_sdk(job/"sdk",r["native_sdk"]["manifest_sha256"])
     return job
 def verify_app(out,heads):
-    tag=json.loads((out/"app-latest.json").read_text())["id"]
-    if not re.fullmatch(r"\d{8}-\d{6}-[0-9a-f]{6}",tag):raise ValueError("invalid app receipt ID")
-    job=inside(out,Path("build")/("app-"+tag));r=json.loads((job/"receipt.json").read_text())
+    from windows_short_app import resolve_job
+    job=resolve_job(out);r=json.loads((job/"receipt.json").read_text())
     if r.get("state")!="passed" or r["sources"]!=heads:raise ValueError("app baseline differs")
     release=inside(job,"app-native" if r["engine"]=="current-source-native-dev" else "src/build/windows/x64/runner/Release")
     expected=r["artifacts"];files=[p for p in release.rglob("*") if p.is_file()]
@@ -432,10 +465,12 @@ def main():
             if name=="deps-import":s.add_argument("--from-deps",type=Path,required=True)
         if name in ("helpers","qa-cycle"):
             s.add_argument("--nvapi-sdk",type=Path,required=True);s.add_argument("--fel-fixture",type=Path)
-        if name=="qa-cycle":s.add_argument("--fixture-root",type=Path,required=True)
+        if name=="qa-cycle":
+            s.add_argument("--fixture-root",type=Path,required=True);s.add_argument("--basic",action="store_true",help="basic local playback/identity only; defer full baseline")
         if name in ("app","qa-cycle"):
             s.add_argument("--native",action="store_true",help="compile and link against the current verified native job SDK (default without an archive)");s.add_argument("--sdk-archive");s.add_argument("--sdk-lock");s.add_argument("--pub-cache",required=True)
         if name in ("build","qa-cycle"):
+            s.add_argument("--reuse-current-producers",type=Path,help="verified passing current source job, never historical V8 SDK");s.add_argument("--current-producer-receipt-sha256")
             s.add_argument("--incremental",action="store_true",help="verified task-local persistent producer builds");s.add_argument("--reconfigure",action="store_true",help="create fresh incremental producer generations");s.add_argument("--source-ffmpeg",action=argparse.BooleanOptionalAction,default=True,help="compile FFmpeg and the pinned Blu-ray/UDF provider from source (default); --no-source-ffmpeg is compatibility-only");s.add_argument("--msys-root",default="C:/msys64");s.add_argument("--ccache",metavar="CCACHE.EXE",help="optional content-checked compiler cache, private per task/profile");s.add_argument("--deps-root",help="verified relocatable toolchain (default deps/toolchains/windows-x64)");s.add_argument("--reuse-root",help="explicit historical dependency prefix; not independent QA");s.add_argument("--gcc",default="C:/msys64/ucrt64/bin/gcc.exe");s.add_argument("--jobs",type=int,default=0)
     a=parser.parse_args()
     if not a.root:parser.error("pass --root <workspace> before the subcommand")
