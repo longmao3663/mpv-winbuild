@@ -34,52 +34,13 @@ The native-QA result has **no signed physical TV-led helper contract**. Do not u
 Upcoming release gates: (1) source-built and identity-verified TV-led helper cohort, plus signed release identity and archive/upgrade tests, (2) resource-constrained incremental cold / one-change / no-change timing and equivalence, (3) shared, Linux and Windows baseline ledger on actual applicable platforms. A container with a simulated CPU count is not evidence of no swap or OOM on a real 8 GiB machine.
 
 
-## Previous QA baseline (historical)
+## Reproducibility and compatibility
 
+The pre-migration QA entry reused compiled FFmpeg/SDK files, including libbluray 1.5.0. Historical reports and commits describe that implementation. They are not present-day QA or full release qualification. Do not apply the former V8 DLL-overlay instructions; the current native path has no post-link SDK substitution. An explicit archive-only compatibility build may supply `--sdk-archive` and a matching `--sdk-lock` **without** `--native`. It is never source-built evidence.
 
-Use the root bootstrap from the `br_dev_dv` workspace repository. All eight `src` checkouts and the integration locks must match; preserve legacy checkouts. The baseline entry is `src/mpv-winbuild/build.py`. Pass `--root` explicitly when invoking it from another directory. Run from PowerShell:
+Each run creates a new native or app receipt under the task's output directory. An interrupted or failed job is not set as the latest passing result; use the exact run ID, not a neighboring build or old ZIP. The path printed by verify-app is the development launch path. Do not distribute generic QA as formally signed or physically qualified. Licenses, FULL and release checks are described in [WINDOWS-FULL-RELEASE.md](WINDOWS-FULL-RELEASE.md); baseline case commands and non-hardware boundaries are in [WINDOWS-P5-ACCEPTANCE.md](WINDOWS-P5-ACCEPTANCE.md).
 
-```powershell
-$root = (Resolve-Path .).Path
-$entry = "$root\src\mpv-winbuild\build.py"
-$reuse = Read-Host "Existing Windows dependency workspace"
-$gcc = (Get-Command gcc.exe).Source
-python -B $entry --root $root plan
-python -B $entry --root $root build --reuse-root $reuse --gcc $gcc --jobs 8 --source-ffmpeg --msys-root C:/msys64
-python -B $entry --root $root verify
-```
-
-The native QA route compiles **FFmpeg, libplacebo, HDR210, CB1 and mpv** from source with the explicit --source-ffmpeg option; without that option it reuses installed FFmpeg. Both modes use fresh build trees in `out/windows-x64/qa/build/<id>`. It does not modify the prior dependency workspace, mutate global PATH, use old build objects, sign packages, enable HDMI output or launch a playback GUI. The reuse source must supply a provisioned UCRT x64 environment (`deps/ucrt64`, `deps/lua52-msys`, shader build tools under `deps/dxc` and existing development dependencies). External libraries including the current Windows Blu-ray provider (libbluray 1.5.0, libbluray-4.dll) remain **reused binaries**, not verified source rebuilds. The new libbluray source pin is tracked independently of the linked DLL. A full release needs a separate clean, locked reconstruction of those dependencies and qualification; no full/publish option is offered.
-
-Success creates a per-run receipt, stage inventory, log, and the last-successful native pointer `out/windows-x64/qa/latest.json`. Verification checks baseline and installed inventory. Inspect `build.log` for configuration/compile/runtime failures; an incomplete run is not recorded as latest. The native runtime path is printed on success. Version, offscreen decode and DV ABI checks are not evidence of physical Dolby Vision.
-
-## Flutter compile with an explicitly pinned SDK
-
-```powershell
-$archive = Read-Host "Authorized SDK archive path"
-$lock = Read-Host "Matching QA SDK lock path"
-python -B $entry --root $root app --native --sdk-archive $archive --sdk-lock $lock --pub-cache "$env:LOCALAPPDATA\Pub\Cache"
-python -B $entry --root $root verify-app
-```
-
-Use `--sdk-lock` only for an existing repository-approved compile-only archive; for a checksum-pinned standard SDK omit it. The application and plugin build is from a fresh clone in its own output tree. The application's own CMake must accept the SDK's SHA-256; formal pins are never overwritten. This command keys its result separately in `app-latest.json`. Without --native it reuses the locked SDK runtime; no current-source DLL integration is claimed. The application path, archive SHA, mode and exact source commits are in its receipt. No ZIP is produced. There is no physical display test in either command; follow the separately approved device-test procedure when appropriate.
-
-With '--native', the app command runs after a successful native build to create a distinct development runtime: its pinned Flutter build inputs are unchanged, its staged engine is replaced with the verified source-built DLL set, and the actual loaded ABI/providers are checked again. This is not a signed release.
-
-The native command above uses '--source-ffmpeg --msys-root C:/msys64' to compile FFmpeg, using the repository Windows shared-codec feature configuration. This path still uses the provisioned external libraries (including libbluray); it does not install packages or claim a clean-room release. Keep the reuse prefix and output paths free of spaces for the FFmpeg configure phase. Linux plan/build/task/verify/publish remain separate; the Windows QA facade currently implements plan/build/verify/app/verify-app, not task creation/cleanup or publication.
-
-Use 'verify-app' for the manual-update development runtime. It verifies the recorded inventory, PE x64 runner, Flutter/engine/plugin assets and actual loaded DV ABI, and rejects updater/helper executables. The older Windows installer bundle/identity validators require InstallHelper and are not its acceptance criteria. Do not add an installer helper merely to pass those release validators.
-
-## Validation record (2026-12-29)
-
-Windows QA used the clean br_dev_dv source baseline with FFmpeg b584bb59, mpv fef1d5d9, libplacebo 71062feb and CB1 a25c9470; the framework development commit 5b4cc2e compiled all five native components. The application used its matching authorized lock and an isolated checkout. The final development runner and current-source DLLs were revalidated with 505 files in the app inventory, 142 files in the native stage, and ten same-job producer DLL hashes. The new avcodec binary differed from the reused binary. No prior build objects were used.
-
-- Bootstrap 12/12; Windows framework 7/7; common receipt and dual-artifact tests 8/8.
-- HDR210 3/3 (exports, embedded assets, SPIR-V); mpv Meson 5/5 (hdr210-dovi, dovi-pair-identity, cb1-placement, json, timer).
-- Flutter targeted tests 27/27; runtime x64, ABI/provider identity and mpv_create checks passed; synthetic two-second HEVC Main10/AAC MKV decoded to EOF with null VO/AO.
-- No actual Windows UI presentation, Blu-ray playback, physical HDMI/DV, full Windows task lifecycle or FULL/release acceptance. Linux build entry is unchanged apart from the Windows-only dispatch; no Linux execution was performed in this round.
-
-Only use plan and verify commands against the intended exact current checkout; a merge or documentation update can change the source-revision identity and require a new build/receipt, even if component code is identical. Do not rewrite old receipts to pretend a historical run used a newer commit. Logs and full local receipts remain off the public repository.
+Local Windows migration checkpoint: recipient tree 12,439 independently hashed files; 10 package files relocated; 14 pkgconf package checks passed. Imported third-party SDK copies are development prerequisites, not substitutes for the current selected source-provider outputs. The downstream native stage separately checks FFmpeg's actual Blu-ray import and the 1.5.2 DLL's version and path, decodes a generated unencrypted title, and checks its libmpv ABI. A recovered desktop, synthetic decode, published SDK, or tests of Kodi alone do not establish physical TV-led playback.
 
 ### Optional compiler cache (development QA)
 
