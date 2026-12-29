@@ -27,7 +27,7 @@ python -B $entry --root $root app --native --pub-cache "$env:LOCALAPPDATA\Pub\Ca
 python -B $entry --root $root verify-app
 ```
 
-For local changes, create/adopt a clean linked worktree cohort and pass the same `--task <name>` to **every** command. Use the task-specific entry script until its framework changes are merged. Job count zero uses a measured CPU/memory budget, not unbounded parallelism. Never pass an old SDK archive to the native job. The historical archive-only option is a separate compatibility build.
+For local changes, create/adopt a clean linked worktree cohort and pass the same `--task <name>` to **every** command. Use the task-specific entry script until its framework changes are merged. The default task budget is at most two compiler jobs, or one when available memory is tight. A higher explicit --jobs N remains bounded by physical CPU/memory. Native stages are sequential and supported link pools are capped at one; this is policy, not evidence of passing an 8 GiB host. Never pass an old SDK archive to the native job. The historical archive-only option is a separate compatibility build.
 
 The native-QA result has **no signed physical TV-led helper contract**. Do not use a green build receipt to claim W04/W05/DV-18, Blu-ray hardware presentation, formal portable-release acceptance or successful TV recovery. Do not delete the retired workspace based on this result. The signed loader, helper cohort, historical QA evidence, and independent no-old-root clean build are separately qualified. Production and historical SDK hash pins remain unchanged. Local receipts and device evidence must not be checked in.
 

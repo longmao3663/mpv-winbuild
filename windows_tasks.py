@@ -358,4 +358,4 @@ def job_budget(requested=0, *, cpus=None, total_bytes=None, available_bytes=None
     maximum=min(64,max(1,cpus),max(1,int((total_bytes-gib)//(1.5*gib))),max(1,int((available_bytes-gib)//(1.5*gib))))
     if requested and requested>maximum:
         print(f'Requested {requested} jobs exceeds measured budget; using {maximum}')
-    return min(requested or maximum,maximum)
+    return min(requested or 2,maximum)

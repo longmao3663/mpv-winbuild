@@ -19,7 +19,9 @@ class Safety(unittest.TestCase):
         self.assertEqual(w.job_budget(0,cpus=2,total_bytes=8*gib,available_bytes=7*gib),2)
         self.assertEqual(w.job_budget(8,cpus=2,total_bytes=8*gib,available_bytes=7*gib),2)
         self.assertEqual(w.job_budget(0,cpus=10,total_bytes=16*gib,available_bytes=2*gib),1)
-        self.assertEqual(w.job_budget(0,cpus=32,total_bytes=8*gib,available_bytes=6*gib),3)
+        self.assertEqual(w.job_budget(0,cpus=32,total_bytes=8*gib,available_bytes=6*gib),2)
+        self.assertEqual(w.job_budget(16,cpus=32,total_bytes=8*gib,available_bytes=6*gib),3)
+        self.assertEqual(w.job_budget(0,cpus=16,total_bytes=16*gib,available_bytes=15*gib),2)
         with self.assertRaises(ValueError):w.job_budget(65,cpus=32,total_bytes=8*gib,available_bytes=6*gib)
 
 
