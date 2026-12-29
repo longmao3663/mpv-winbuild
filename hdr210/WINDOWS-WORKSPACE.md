@@ -106,3 +106,40 @@ that job's byte-identical imported DLL/import-lib/header copies. Actual
 pkgconf probes for seven core packages must resolve inside the current
 job before downstream compilation. Historical cache paths are not used for
 downstream library linking. The original sealed metadata is not rewritten.
+
+
+## W2 actual basic QA (current-source reuse and short application path)
+
+When the operator requests basic rather than the entire Windows baseline,
+add `--basic` to the complete `qa-cycle`. It keeps real native/helper/app
+compilation and byte/ABI/SDK/probe validation, but executes short synthetic
+SDR, FEL pairing, unencrypted authored Blu-ray and actual app QA identity
+instead of the whole W/P5 matrix.
+
+If a new-workspace source-native job already passed, explicit
+`--reuse-current-producers <verified-job>` and
+`--current-producer-receipt-sha256 <independently-verified-sha256>`
+can import FFmpeg/libplacebo/libbluray only when source commits, source
+build feature configuration, dependency manifest, tool identities, SDK
+and product bytes agree. Import seals and metadata relocation are recorded;
+the imported binaries are not labelled as newly compiled in the new job.
+This option is mutually exclusive with legacy dependency reuse and
+incremental producer generation mode. No historical V8 SDK is accepted.
+
+Flutter now clones/compiles in a short real directory under
+`out/windows-x64/qa/a/<task-bound-id>`. Its task-local `app-latest.json`
+binds the actual location and source receipt, protecting task isolation
+without symlinks or global drive mappings. This addresses the MSVC
+long-path failure involving plugin headers that physically existed.
+Use the verified run path printed by the build, not the historical
+nested app directory.
+
+W2's public builder commit 97fbd14 and mpv commit c183c06f14 compiled
+the actual candidate. The later independent verification fixes
+3c46450/04019d6 and the application verifier environment-key correction
+do not change the compiled app's provenance. Six basic actual checks and
+isolated GUI startup/clean close passed; see the W2 section of
+[BASELINE-TESTS-AND-ISSUES-zh.md](BASELINE-TESTS-AND-ISSUES-zh.md).
+The original verifier failures are retained. Full W/P5, physical TV-led,
+signed FULL release and constrained-memory full-chain metrics are
+explicitly unqualified here.
