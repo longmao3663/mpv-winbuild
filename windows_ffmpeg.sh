@@ -47,7 +47,12 @@ args=(--target-os=mingw32 --arch=x86_64 "--cc=$cc" "--cxx=$cxx"
  --enable-libwebp --enable-libxml2 --enable-libzimg --enable-libzvbi --enable-openal
  --enable-swresample --enable-vulkan --enable-zlib --enable-libvpl --enable-liblc3
  --enable-libplacebo --enable-librav1e --enable-librsvg --enable-libsvtav1 --enable-whisper)
+mode="${11:-clean}"
+[[ "$mode" == clean || "$mode" == configure-only || "$mode" == skip-configure ]]
+if [[ "$mode" != skip-configure ]]; then
 bash "$src/configure" "--prefix=$dest" "--pkg-config=$(cygpath -au "$dep/bin/pkgconf.exe")" \
  "--extra-cflags=${bluray:+-I$bluray/include }-I$pl/include -I$dep/include" "--extra-ldflags=${bluray:+-L$bluray/lib }-L$pl/lib -L$dep/lib" "--logfile=config.log" "${args[@]}"
+fi
+[[ "$mode" != configure-only ]] || exit 0
 "$make_exe" "-j$jobs"
 "$make_exe" install

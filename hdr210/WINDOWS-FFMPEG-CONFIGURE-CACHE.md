@@ -31,13 +31,25 @@ contract, with these steps:
    installed outputs or their runtime dependencies. Separate build artifact
    receipts are still mandatory. Retain unique native/app job receipts.
 
-The current native QA build deliberately uses different per-run producer
-and installation prefixes. Those runs necessarily miss. To integrate this
-contract into normal incremental builds, design immutable, content-addressed
-producer SDKs first (including libplacebo and libbluray) plus stable task
-build/install directories. Only when that layout and full closure inputs
-are verified should the configure script skip configure. No changes are made
-to the running native build or Linux entry by this module.
+The Windows source build now supports an explicit `build --incremental`
+option and `build --reconfigure` to create entirely new producer generations.
+Default builds remain clean. The opt-in route requires the verified migrated
+dependency inventory and full source builds. It fingerprints the actual
+compiler/support, Python, MSYS, SDK and PATH roots (and host Windows build),
+fails closed on redirected inputs, and uses a stable producer environment.
+Do not share this directory between independent worktrees or modify it manually.
+
+Libplacebo retains the Meson generation until SDK/options/tool identity changes.
+For changed source bytes, Ninja's object clean prevents preserved timestamps
+from importing stale objects; an explicitly selected compiler cache can
+still accelerate recompilation. A sealed libbluray SDK is reused only when
+its source and tool identity match. FFmpeg uses the same fixed generation
+directory and runs make/install on a verified configure hit. On a miss it
+first executes configure-only, verifies its generated files, then builds.
+An interrupted or mutated sealed generation must be replaced with
+`--reconfigure`, not repaired in place. Each native job imports verified
+byte-identical SDK copies and records the producer seal and inventory digest.
+This is development QA, not a clean formal release.
 
 Offline regressions: eight cases passed on Windows (scope, changed source,
 tool and dependency bytes, command/environment/revision/prefix, missing
