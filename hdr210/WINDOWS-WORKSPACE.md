@@ -63,7 +63,12 @@ For development performance evaluation, the same entry takes
 `--incremental` and optional `--ccache <absolute path>`; use
 `--reconfigure` for an explicit fresh generation. The three persistent
 producer generation trees are isolated by task; cache imports must be
-sealed and byte verified into the current job. FFmpeg configure is
+sealed and byte verified into the current job. Incremental producers use a
+stable child environment and one pre/post complete byte input snapshot;
+the initially verified dependency manifest is reused between those checks.
+Interrupted or changed inputs are marked pending and require reconfiguration.
+See [FFmpeg configure-cache contract](WINDOWS-FFMPEG-CONFIGURE-CACHE.md).
+FFmpeg configure is
 reused only when its exact fingerprint and configuration outputs match;
 the verified libplacebo Meson generation is not blindly reset. HDR210's
 shader cache is private to the task and key includes all shader/compiler

@@ -151,13 +151,14 @@ def build(root,out,a,heads,paths=None):
         increment=a.incremental or a.reconfigure
         if increment:
             if a.reuse_root or not a.source_ffmpeg:raise ValueError("incremental requires verified dependencies and all sources")
-            from windows_incremental_producers import setup, build_lp, build_bd, build_ff
+            from windows_incremental_producers import setup, build_lp, build_bd, build_ff, verify_snapshot, finish_transaction
             inc=inside(out,"cache/native-producers")
             bash=regular(Path(a.msys_root).resolve()/"usr/bin/bash.exe")
             make=up.parent/"msys-tools/usr/bin/make.exe"
             if not make.is_file():make=regular(bash.with_name("make.exe"))
             nasm=tool("nasm.exe")
-            env,identity,roots,files=setup(inc,env,deps,gcc,Path(a.msys_root).resolve(),{**tools,"bash":bash},cache_exe,make,nasm)
+            env,identity,roots,files=setup(inc,env,deps,gcc,Path(a.msys_root).resolve(),{**tools,"bash":bash},cache_exe,make,nasm,provenance)
+            snapshot_env=env.copy()
             receipt["incremental_producers"]={}
             receipt["incremental_tool_identity"]=identity
             receipt["builder_files"].update({name:digest(F.parent/name) for name in ("windows_incremental_producers.py","windows_incremental.py","windows_meson_cache.py","windows_bluray.py")})
@@ -213,6 +214,7 @@ def build(root,out,a,heads,paths=None):
             receipt["shader_cache"]={"path":str(shader_cache),"jobs":min(a.jobs,2),"source":heads["hdr210-gpu"]}
         if increment:
             from windows_incremental_producers import import_prefix
+            receipt["incremental_post_identity_sha256"]=verify_snapshot(deps,identity,roots,files,snapshot_env)
             # Preserve producer provenance and copy the verified byte-identical
             # SDKs into this job before assembling the published QA SDK.
             saved={}
@@ -222,6 +224,7 @@ def build(root,out,a,heads,paths=None):
                 dest=prefix/kind
                 saved[kind]=import_prefix(location,dest,proof,kind,source)
             receipt["incremental_imports"]=saved
+            finish_transaction(receipt["incremental_producers"])
             for old,new in ((lp,prefix/"libplacebo"),(bd,prefix/"libbluray"),(ff,prefix/"ffmpeg")):
                 bins=[new/"bin" if b==old/"bin" else b for b in bins]
                 env["PATH"]=str(new/"bin")+os.pathsep+env["PATH"]

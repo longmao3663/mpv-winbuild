@@ -34,9 +34,22 @@ contract, with these steps:
 The Windows source build now supports an explicit `build --incremental`
 option and `build --reconfigure` to create entirely new producer generations.
 Default builds remain clean. The opt-in route requires the verified migrated
-dependency inventory and full source builds. It fingerprints the actual
-compiler/support, Python, MSYS, SDK and PATH roots (and host Windows build),
-fails closed on redirected inputs, and uses a stable producer environment.
+dependency inventory and full source builds. A deterministic allowlist is
+used for the **actual child environment**, not merely the hash. Transient
+executor/session variables, inherited Python overrides, and previous job
+paths are excluded. Temporary files use the task-local stable producer path.
+
+The transaction verifies dependency bytes against the checked manifest
+before starting and after all native producer operations. It deduplicates
+overlapping compiler/tool roots and hashes each actual tool tree pre/post
+once, not on every FFmpeg configure check. The exact verified manifest
+identity, tool closure, stable environment, source/SDK bytes, command and
+paths form the configuration key. The selected FFmpeg source/producer
+SDK bytes are checked again after configure and make. No timestamp-only
+shortcut is used. A pending marker outside each generation prevents reuse
+after a crash or failed post-check; it is cleared only after every prefix
+has been reverified and copied into the current job. Old pending generations
+require `--reconfigure`, not manual repair.
 Do not share this directory between independent worktrees or modify it manually.
 
 Libplacebo retains the Meson generation until SDK/options/tool identity changes.
@@ -51,10 +64,12 @@ An interrupted or mutated sealed generation must be replaced with
 byte-identical SDK copies and records the producer seal and inventory digest.
 This is development QA, not a clean formal release.
 
-Offline regressions: eight cases passed on Windows (scope, changed source,
+Offline regressions: eight original configure-cache cases passed on Windows (scope, changed source,
 tool and dependency bytes, command/environment/revision/prefix, missing
 inputs, redirected dependencies, complete seal, mutable/missing config,
 wrong prefix). The inventory/path parser also successfully read the 12
 generated files in a previous real Windows FFmpeg build; wrong prefix was
 rejected. This is not a measured configure build acceleration result;
 the full same-path reuse flow must be exercised after integration.
+
+The integrated snapshot tests additionally cover stable actual child environment, manifest-bound bytes without a duplicate tree read, changed tool/dependency refusal, root deduplication, and pending transaction/import refusal. The tests do not establish full-build timing.
