@@ -23,6 +23,10 @@ import sys
 
 sys.dont_write_bytecode = True
 
+if not sys.platform.startswith("linux"):
+    raise SystemExit("This unified entry point currently supports Linux only. "
+                     "Windows: use hdr210/build.ps1 or the existing V9 workspace entry point (P3 pending).")
+
 HERE = Path(__file__).resolve().parent
 HDR210_DIR = HERE / "hdr210"
 _spec = importlib.util.spec_from_file_location("cb1_linux_builder", HDR210_DIR / "build-cb1-linux.py")
@@ -74,6 +78,7 @@ def git_is_dirty(repo: Path) -> bool:
 
 def cmd_task_create(a):
     root = a.root.resolve(strict=True)
+    checked_path(root, root/"out/linux-x64/.build.lock", exists=False)
     with builder.acquire_build_lock(root, "task-create", no_wait=True):
         return _cmd_task_create(a)
 
@@ -254,6 +259,17 @@ def checked_manifest(root, task, hdr210_src=None):
 
 
 def ensure_removable(base, dst):
+    name = base.name
+    if name in ("mpv", "libplacebo"):
+        _, lock, _ = builder.load_profile_lock("full")
+        identity = builder.provenance.collect_sources(
+            {name: dst}, lp_submodules=lock["libplacebo_submodules"])[name]
+        if identity["dirty"]:
+            raise RuntimeError(f"Nested source dirty; retain task worktree: {dst}")
+        for rel, child in identity["nested"].items():
+            if subprocess.run(["git", "-C", str(base / rel), "merge-base", "--is-ancestor",
+                               child["head"], "HEAD"]).returncode != 0:
+                raise RuntimeError(f"Nested commit not integrated into baseline; retain: {dst / rel}")
     # The generated detached application contract is the sole tracked edit
     # permitted in automatically materialized sources. Never discard an
     # edited contract implicitly: require explicit restoration first.
@@ -270,6 +286,7 @@ def ensure_removable(base, dst):
 def cmd_task_clean(a):
     root = a.root.resolve(strict=True)
     task = builder.validate_task_name(a.name)
+    checked_path(root, root/"out/linux-x64/.build.lock", exists=False)
     with builder.acquire_build_lock(root, "task-clean", no_wait=True):
         if a.force:
             raise RuntimeError("--force cannot bypass task source preservation")
@@ -404,7 +421,7 @@ def cmd_plan(a):
             "branch": ctx["workspace"].get("branch"),
             "publishable": False,
             "engine_changed": ctx["engine_changed"],
-            "ui_only_eligible": not ctx["engine_changed"],
+            "ui_only_eligible": not any(ctx["rebuild"].values()),
             "task_out": str(ctx["task_out"]),
             "steps": rows,
         }
@@ -485,6 +502,7 @@ def cmd_build(a):
 
 def cmd_verify(a):
     root = a.root.resolve(strict=True)
+    checked_path(root, root/"out/linux-x64/.build.lock", exists=False)
     with builder.acquire_build_lock(root, "verify", no_wait=True):
         return _cmd_verify(a)
 

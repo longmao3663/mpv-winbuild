@@ -213,69 +213,114 @@ def repo_pin_revision(repo: Path, *, name=None, lp_submodules=()) -> str:
                                           lp_submodules=lp_submodules)[name or "source"]
     return identity["head"] if not identity["dirty"] else f"{identity['head']}-dirty-{identity['fingerprint']}"
 
+def canonical_path(root: Path, path: Path) -> Path:
+    """Check lexical containment and every path component before writes."""
+    if not path.is_relative_to(root) or ".." in path.relative_to(root).parts:
+        raise RuntimeError(f"Path escapes workspace: {path}")
+    for item in (path, *path.parents):
+        if item == root:
+            break
+        if item.is_symlink():
+            raise RuntimeError(f"Symlink not allowed in build path: {item}")
+    return path
+
+
+def validate_output_paths(root: Path, output: Path):
+    canonical_path(root, output)
+    for rel in ("build", "prefix", "receipts", "receipts/components", "quarantine",
+                "stage", "stage/embedded", "stage/native", "stage/standalone",
+                "app", "pinned-src", "app-src", "tmp", "flutter-home", "task-contract.json"):
+        canonical_path(root, output / rel)
+    for comp in receipts.COMPONENTS:
+        for rel in (f"build/{comp}", f"prefix/{comp}", f"receipts/components/{comp}.json"):
+            canonical_path(root, output / rel)
+
+
+def ensure_nested_repo(src, dst, rev, root, *, allowed_untracked=None):
+    canonical_path(root, dst)
+    if (dst / ".git").exists():
+        identity = provenance.source_identity(dst, allowed_untracked=allowed_untracked)
+        if identity["head"] != rev or identity["dirty"]:
+            raise RuntimeError(f"Existing nested source is changed; retain for inspection: {dst}")
+        return
+    if dst.exists():
+        if not dst.is_dir() or any(dst.iterdir()):
+            raise RuntimeError(f"Existing nested directory is not empty; retain: {dst}")
+        dst.rmdir()
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    run("git", "clone", "--no-checkout", "--local", src, dst)
+    run("git", "-C", dst, "checkout", "--detach", rev)
+
+
 def hydrate_repo_worktree(kind: str, base_repo: Path, dst: Path, root: Path, lock: dict):
-    """Offline-hydrate submodules/vendored archives inside a newly created worktree."""
+    """Offline hydrate only missing components; never discard an existing clone."""
+    canonical_path(root, dst)
     if kind == "libplacebo":
         for sub_rel, rev in lock["libplacebo_submodules"].items():
-            sub_src = (base_repo / sub_rel).resolve(strict=True)
-            sub_dst = dst / sub_rel
-            if (sub_dst / ".git").exists():
-                cur = native.out("git", "-C", sub_dst, "rev-parse", "HEAD")
-                dirty = native.out("git", "-C", sub_dst, "status", "--porcelain", "-uno")
-                if cur == rev and not dirty:
-                    continue
-            if sub_dst.exists():
-                shutil.rmtree(sub_dst)
-            sub_dst.parent.mkdir(parents=True, exist_ok=True)
-            run("git", "clone", "--no-checkout", "--local", sub_src, sub_dst)
-            run("git", "-C", sub_dst, "checkout", "--detach", rev)
+            ensure_nested_repo((base_repo / sub_rel).resolve(strict=True),
+                               dst / sub_rel, rev, root)
     elif kind == "mpv":
-        civet_rev = lock["integration"]["civetweb"]
-        civet_src = (base_repo / "subprojects/cinema-civetweb").resolve(strict=True)
-        civet_dst = dst / "subprojects/cinema-civetweb"
-        need_clone = True
-        if (civet_dst / ".git").exists():
-            cur = native.out("git", "-C", civet_dst, "rev-parse", "HEAD")
-            dirty = native.out("git", "-C", civet_dst, "status", "--porcelain", "-uno")
-            if cur == civet_rev and not dirty:
-                need_clone = False
-        if need_clone:
-            if civet_dst.exists():
-                shutil.rmtree(civet_dst)
-            civet_dst.parent.mkdir(parents=True, exist_ok=True)
-            run("git", "clone", "--no-checkout", "--local", civet_src, civet_dst)
-            run("git", "-C", civet_dst, "checkout", "--detach", civet_rev)
-        pkg_meson = dst / "subprojects/packagefiles/cinema-civetweb/meson.build"
-        if pkg_meson.is_file():
-            shutil.copy2(pkg_meson, civet_dst / "meson.build")
+        rel = "subprojects/cinema-civetweb"
+        civet_dst = dst / rel
+        wrapper = dst / "subprojects/packagefiles/cinema-civetweb/meson.build"
+        ensure_nested_repo((base_repo / rel).resolve(strict=True), civet_dst,
+                           lock["integration"]["civetweb"], root,
+                           allowed_untracked={"meson.build": sha256_file(wrapper)})
+        generated = canonical_path(root, civet_dst / "meson.build")
+        if generated.exists():
+            if generated.read_bytes() != wrapper.read_bytes():
+                raise RuntimeError("Existing CivetWeb wrapper differs; retain for inspection")
+        else:
+            shutil.copy2(wrapper, generated)
     elif kind == "yuplayer":
         mimalloc_src = root / "deps/offline-archives/mimalloc-2.1.2.tar.gz"
         if mimalloc_src.is_file():
-            mimalloc_dst = dst / "build/linux/x64/release/mimalloc-2.1.2.tar.gz"
+            mimalloc_dst = canonical_path(root, dst / "build/linux/x64/release/mimalloc-2.1.2.tar.gz")
             if not mimalloc_dst.is_file() or mimalloc_dst.stat().st_size != mimalloc_src.stat().st_size:
                 mimalloc_dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(mimalloc_src, mimalloc_dst)
 
 
+def generated_dart_matches(dst: Path, root: Path) -> bool:
+    """Allow only the exact generated prior task contract, never a user edit."""
+    rel = "lib/services/player/linux_cb1_contract.g.dart"
+    prior = canonical_path(root, dst.parent / "task-contract.json")
+    if not prior.is_file():
+        return False
+    status = native.out("git", "-C", dst, "status", "--porcelain", "--untracked-files=all")
+    if status.strip() != f"M {rel}" or native.out("git", "-C", dst, "diff", "--cached", "--name-only"):
+        return False
+    data = json.loads(prior.read_text())
+    profile = data.get("profile")
+    if profile not in ("qa", "full") or data.get("dev_task") != dst.parent.name:
+        return False
+    with tempfile.TemporaryDirectory(prefix="yu-dart-check-") as tmp:
+        expected = Path(tmp) / "contract.dart"
+        run("python3", "-B", dst/"scripts/linux/cb1_contract.py", "generate",
+            "--profile", profile, "--task-contract", prior, "--output", expected)
+        return expected.read_bytes() == (dst / rel).read_bytes()
+
+
 def ensure_detached_worktree(base_repo: Path, dst: Path, revision: str, *,
                              kind: str, root: Path, lock: dict) -> Path:
-    """Create or verify a detached git worktree pinned at an exact commit without touching base_repo."""
+    """Create or verify detached source; never replace an existing checkout."""
     base_repo = base_repo.resolve(strict=True)
-    if (dst / ".git").exists():
-        try:
-            cur = native.out("git", "-C", dst, "rev-parse", "HEAD")
-            if cur == revision:
-                hydrate_repo_worktree(kind, base_repo, dst, root, lock)
-                return dst
-        except subprocess.CalledProcessError:
-            pass
+    canonical_path(root, dst)
     if dst.exists():
-        subprocess.run(["git", "-C", str(base_repo), "worktree", "remove", "--force", str(dst)],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        if dst.exists():
-            shutil.rmtree(dst)
-        subprocess.run(["git", "-C", str(base_repo), "worktree", "prune"],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if not (dst / ".git").is_file() or (dst / ".git").is_symlink():
+            raise RuntimeError(f"Existing source is not a linked worktree; retain: {dst}")
+        if (Path(native.out("git", "-C", dst, "rev-parse", "--show-toplevel")).resolve() != dst
+                or native.out("git", "-C", dst, "rev-parse", "--path-format=absolute", "--git-common-dir")
+                != native.out("git", "-C", base_repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
+                or native.out("git", "-C", dst, "rev-parse", "HEAD") != revision
+                or native.out("git", "-C", dst, "branch", "--show-current")):
+            raise RuntimeError(f"Existing pinned source differs; retain: {dst}")
+        hydrate_repo_worktree(kind, base_repo, dst, root, lock)
+        name = "hdr210-gpu" if kind == "hdr210" else kind
+        identity = provenance.collect_sources({name: dst}, lp_submodules=lock["libplacebo_submodules"])[name]
+        if identity["dirty"] and not (kind == "yuplayer" and generated_dart_matches(dst, root)):
+            raise RuntimeError(f"Existing pinned source is dirty; retain: {dst}")
+        return dst
     dst.parent.mkdir(parents=True, exist_ok=True)
     run("git", "-C", base_repo, "worktree", "add", "--detach", dst, revision)
     hydrate_repo_worktree(kind, base_repo, dst, root, lock)
@@ -301,7 +346,7 @@ def _baseline_prefix_sentinel(baseline_out: Path, comp: str, lock: dict) -> bool
 
 def load_workspace_manifest(root: Path, task_name: str) -> tuple[Path, dict]:
     validate_task_name(task_name)
-    ws_path = root / "worktrees" / task_name / "workspace.json"
+    ws_path = canonical_path(root, root / "worktrees" / task_name / "workspace.json")
     if not ws_path.is_file():
         raise RuntimeError(f"Task workspace manifest not found: {ws_path}")
     data = json.loads(ws_path.read_text(encoding="utf-8"))
@@ -356,8 +401,10 @@ def resolve_task_context(root: Path, profile: str, task_name: str, lock: dict, *
                          reconfigure: bool = False, common_inputs=None) -> dict:
     """Resolve layered source paths, DAG rebuild plan, and baseline prefix reuse for a dev task."""
     ws_path, ws = load_workspace_manifest(root, task_name)
-    baseline_out = (root / "out/linux-x64" / profile).resolve()
-    task_out = (baseline_out / "tasks" / task_name).resolve()
+    baseline_out = canonical_path(root, root / "out/linux-x64" / profile)
+    task_out = canonical_path(root, baseline_out / "tasks" / task_name)
+    validate_output_paths(root, baseline_out)
+    validate_output_paths(root, task_out)
     base_revs = ws.get("base_revisions", {})
     priv_revs = ws.get("private_base_revisions", {})
     overrides = ws.get("overrides", {})
@@ -394,7 +441,8 @@ def resolve_task_context(root: Path, profile: str, task_name: str, lock: dict, *
         if native.out("git", "-C", actual, "rev-parse", "--path-format=absolute", "--git-common-dir") != native.out(
                 "git", "-C", base, "rev-parse", "--path-format=absolute", "--git-common-dir"):
             raise RuntimeError("Task override does not belong to canonical Git repository")
-    if "mpv-winbuild" in overrides and (root / overrides["mpv-winbuild"]).resolve() != HERE.parent:
+    selected_builder = root / overrides.get("mpv-winbuild", "src/mpv-winbuild")
+    if canonical_path(root, selected_builder) != HERE.parent:
         raise RuntimeError("Invoke the selected task's mpv-winbuild/build.py, not the baseline builder")
     for repo in ("ffmpeg", "libplacebo", "cb1", "mpv"):
         base_repo = (root / lock["source"][repo]["path"]).resolve(strict=True)
@@ -479,7 +527,7 @@ def resolve_task_context(root: Path, profile: str, task_name: str, lock: dict, *
     baseline_stage_ok = False
     if not engine_changed:
         try:
-            baseline_paths = dict(reuse_paths, yuplayer=root/"src/yuplayer")
+            baseline_paths = dict(reuse_paths, yuplayer=app_src if overridden["yuplayer"] else root/"src/yuplayer")
             verify_stage_receipts(baseline_out, baseline_paths, baseline_prefixes,
                                   profile, common_inputs, lock)
             baseline_stage_ok = True
@@ -1220,7 +1268,8 @@ def publish_artifacts(root, out_dir, app_dir, profile, lock_path, lock, targets,
             "python3", "-B", str(portable_script), "create", "--platform", "linux-x64",
             "--profile", "linux-dv-full", "--bundle", str(out_dir/"app"),
             "--sdk", str(out_dir/"stage/embedded"), "--output", str(dist_dir),
-            "--build-receipt", str(out_dir/"receipts/app.json")], env=clean, text=True).strip()
+            "--build-receipt", str(out_dir/"receipts/app.json"), "--workspace-root", str(root),
+            "--hdr210-src", str(paths["hdr210-gpu"])], env=clean, text=True).strip()
         archive_path = Path(out.splitlines()[-1])
         with tempfile.TemporaryDirectory(prefix=".yu-unpack-", dir=dist_dir) as td:
             run("python3", "-B", portable_script, "extract", archive_path, td, env=clean)
@@ -1294,6 +1343,13 @@ def main():
     jobs, cpus, mem_gib = resolve_global_jobs(a.jobs if a.jobs > 0 else None)
 
     root = a.root.resolve(strict=True)
+    if not a.task and HERE.parent != canonical_path(root, root/"src/mpv-winbuild"):
+        p.error("Non-baseline builder requires --task")
+    canonical_path(root, root/"out/linux-x64/.build.lock")
+    canonical_path(root, root/"out/linux-x64/.private-source.json")
+    canonical_path(root, root/"out/linux-x64/.cache")
+    if not a.task:
+        validate_output_paths(root, root/"out/linux-x64"/a.profile)
     lock_path, lock, ff_options = load_profile_lock(a.profile)
     integration = lock["integration"]
 
@@ -1416,12 +1472,12 @@ def main():
             p.error("--publish-targets must be a subset of app,standalone")
 
         if a.ui_only:
-            if task_ctx and task_ctx["engine_changed"]:
+            if task_ctx and any(task_ctx["rebuild"].values()):
                 p.error(
                     f"--ui-only cannot be used on task '{a.task}' because engine repos are modified; "
                     "run full task build instead"
                 )
-            stages = ["app"]
+            stages = ["stage", "app"] if task_ctx and not task_ctx["reuse_baseline_stage"] else ["app"]
         elif a.stage == "all":
             if task_ctx:
                 rb = task_ctx["rebuild"]
@@ -1559,10 +1615,10 @@ def main():
                         emb, jobs, e, integration, ff_bin=ff/"bin", ccache_bin=ccache_bin,
                         reconfigure=fresh))
                 if st in ("mpv", "preflight"):
-                    run(*check, "--mpv", mpv_native/"bin/mpv", "--libmpv", mpv_native/"lib/libmpv.so.2", env=env)
+                    run(*check, "--allow-installed-copy", "--mpv", mpv_native/"bin/mpv", "--libmpv", mpv_native/"lib/libmpv.so.2", env=env)
                 if st == "preflight":
                     check_components(("mpv-native","mpv-embedded"))
-                    run(*check, "--mpv", mpv_native/"bin/mpv", "--libmpv", mpv_embedded/"lib/libmpv.so.2", env=env)
+                    run(*check, "--allow-installed-copy", "--mpv", mpv_native/"bin/mpv", "--libmpv", mpv_embedded/"lib/libmpv.so.2", env=env)
             elif st == "stage":
                 if not patchelf:
                     p.error("--patchelf required")
@@ -1604,6 +1660,9 @@ def main():
             elif st == "publish":
                 publish_artifacts(root, out_dir, app_dir, a.profile, lock_path, lock,
                                   publish_targets, paths=paths, prefixes=prefixes, common=common)
+
+        if receipts.workspace_inputs(root, profile=a.profile, lock_path=lock_path, options=options) != common:
+            raise RuntimeError("Host toolchain/dependency/flags changed during build; receipts require revalidation")
 
     print(f"[timing] total elapsed: {time.monotonic() - t_total:.2f}s")
 

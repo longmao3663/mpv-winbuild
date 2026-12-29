@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Check the complete x86_64 native/CB1 development ABI; not a playback test."""
 import argparse
+import hashlib
 import ctypes as C
 import importlib.util
 import sys
@@ -26,6 +27,28 @@ def fp(dso, name, result_type, want):
         raise RuntimeError(f"{name}: expected {want}, got {got:#x}")
     print(f"{name}: {got:#x}")
 
+def installed_copies(binary, actual, expected, allowed):
+    """Meson installs two local runtime copies next to mpv/libmpv. Accept
+    only those literal provider locations, and only byte-identical libraries.
+    Do not broaden the FFmpeg loader identity or the old check by default.
+    """
+    if not allowed:
+        return expected
+    checked = dict(expected)
+    prefix = Path(binary).resolve(strict=True).parent.parent
+    for name in (LOCK["libplacebo_soname"], "libmadvr.so"):
+        provider = actual.get(name)
+        candidate = prefix / "lib" / name
+        if provider == expected[name] or provider is None:
+            continue
+        if (candidate.is_file() and not candidate.is_symlink()
+                and provider == candidate.resolve(strict=True)
+                and hashlib.sha256(candidate.read_bytes()).digest() ==
+                    hashlib.sha256(expected[name].read_bytes()).digest()):
+            checked[name] = provider
+    return checked
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--ffmpeg-lib",type=Path,required=True)
@@ -35,6 +58,7 @@ def main():
     p.add_argument("--mpv",type=Path)
     p.add_argument("--libmpv",type=Path)
     p.add_argument("--deps-only",action="store_true")
+    p.add_argument("--allow-installed-copy",action="store_true",help="accept byte-identical Meson-installed local LP/HDR210 copies")
     a=p.parse_args()
     if platform.system()!="Linux" or platform.machine()!="x86_64":
         p.error("this ABI lock is for Linux x86_64")
@@ -52,7 +76,8 @@ def main():
             raise RuntimeError(f"ffmpeg CLI: {k}: {ffdeps.get(k)} != {expected[k]}")
     if not a.deps_only:
         for binary in (a.mpv,a.libmpv):
-            native.require_same(native.deps(binary),expected)
+            actual=native.deps(binary)
+            native.require_same(actual,installed_copies(binary,actual,expected,a.allow_installed_copy))
             print(f"exact runtime libraries: {binary}")
     lp=C.CDLL(str(expected[pl]))
     for name,want in LOCK["libplacebo_cb1_abis"].items():

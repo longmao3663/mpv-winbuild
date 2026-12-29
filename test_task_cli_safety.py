@@ -100,6 +100,28 @@ class SafetyTests(unittest.TestCase):
             self.assertEqual(command[2], self.dst / "build.py")
             self.assertEqual(command[-2:], ["--root", self.root])
 
+    def test_output_symlink_rejected(self):
+        baseline = self.root / "out/linux-x64/full"
+        baseline.mkdir(parents=True)
+        (baseline / "tasks").mkdir()
+        (baseline / "tasks" / self.task).symlink_to(baseline, target_is_directory=True)
+        with self.assertRaisesRegex(RuntimeError, "Symlink"):
+            cli.builder.validate_output_paths(self.root, baseline / "tasks" / self.task)
+
+    def test_existing_nested_directory_preserved(self):
+        nested = self.dst / "nested"
+        nested.mkdir()
+        (nested / "valuable").write_text("do not remove")
+        with self.assertRaisesRegex(RuntimeError, "not empty"):
+            cli.builder.ensure_nested_repo(self.base, nested, "bad-revision", self.root)
+        self.assertTrue((nested/"valuable").exists())
+
+    def test_pinned_mismatch_retains_checkout(self):
+        with self.assertRaisesRegex(RuntimeError, "Existing pinned source differs"):
+            cli.builder.ensure_detached_worktree(self.base, self.dst, "different",
+                kind="mpv-winbuild", root=self.root, lock={"libplacebo_submodules":[]})
+        self.assertTrue((self.dst/".git").exists())
+
     def test_clean_merged_success(self):
         cli.cmd_task_clean(self.args)
         self.assertFalse(self.dst.exists())

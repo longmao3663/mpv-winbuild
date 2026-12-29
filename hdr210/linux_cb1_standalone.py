@@ -533,13 +533,24 @@ def verify_publish_receipt(stage_dir, profile, receipt_path, workspace_root, hdr
             "Standalone publication requires the full baseline build receipt and source paths")
     root = workspace_root.resolve(strict=True)
     require(HERE.parent == (root/"src/mpv-winbuild").resolve() and
-            stage_dir.resolve() == (root/"out/linux-x64/full/stage/standalone").resolve(),
-            "Standalone publication must use the canonical baseline")
+            stage_dir.resolve() == (root/"out/linux-x64/full/stage/standalone").resolve() and
+            receipt_path.resolve() == (root/"out/linux-x64/full/receipts/standalone.json").resolve() and
+            hdr210_src.resolve() == (root/"src/hdr210-gpu").resolve(),
+            "Standalone publication must use the canonical baseline and private source")
     lock = json.loads((HERE/"cb1-full.lock.json").read_text())
     repos = {k:root/v["path"] for k,v in lock["source"].items()}
     repos.update({"mpv-winbuild":HERE.parent, "yuplayer":root/"src/yuplayer",
                   "hdr210-gpu":hdr210_src.resolve(strict=True)})
     actual = provenance.collect_sources(repos,lp_submodules=lock["libplacebo_submodules"])
+    provenance.require_clean_sources(actual)
+    for name, pin in lock["source"].items():
+        require(actual[name]["head"] == pin["revision"] and actual[name]["tree"] == pin["tree"],
+                f"Standalone source lock mismatch: {name}")
+    private = json.loads((root/"src/yuplayer/scripts/linux/cb1-private-sdk.lock.json").read_text())["hdr210"]
+    require(actual["hdr210-gpu"]["head"]==private["revision"]
+            and actual["hdr210-gpu"]["tree"]==private["tree"],"Standalone private source lock mismatch")
+    require((HERE/"cb1-full.lock.json").read_bytes()==
+            (root/"src/yuplayer/scripts/linux/cb1-full.lock.json").read_bytes(),"Standalone public lock mismatch")
     data = json.loads(receipt_path.read_text())
     inputs = data.get("inputs", {})
     require("task" in inputs and inputs["task"] is None, "Standalone dev task cannot be published")
