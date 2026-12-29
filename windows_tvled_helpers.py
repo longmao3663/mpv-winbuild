@@ -61,6 +61,22 @@ def vs_tools(pin):
     return tools, env
 
 
+def verified_native_stage(job, receipt):
+    stage=job/"stage"
+    def redirected(p):
+        return p.is_symlink() or bool(getattr(p.lstat(),"st_file_attributes",0)&0x400)
+    if redirected(stage): raise ValueError("redirected native stage")
+    expected=receipt.get("artifacts",{})
+    files=list(stage.iterdir())
+    if not files or any(not p.is_file() or redirected(p) for p in files):
+        raise ValueError("invalid native stage inventory")
+    actual={p.relative_to(job).as_posix():digest(p) for p in files}
+    normalized={Path(k).as_posix():v for k,v in expected.items()}
+    if actual!=normalized:
+        raise ValueError("native stage inventory/hash mismatch")
+    return stage
+
+
 def source_paths(builder,mpv):
     qa = builder/"hdr210/dv-qa"
     vendor = mpv/"third_party/kodi-tvled"
@@ -119,10 +135,11 @@ def compile_video_offscreen(builder, mpv, cb1, native_job, job):
     tools,env=vs_tools(json.loads(file(p1/"stream15-build-lock.json").read_text(encoding="utf-8"))["toolchain"])
     tools["dumpbin"]=file(tools["cl"].with_name("dumpbin.exe"))
     receipt=json.loads(file(native_job/"receipt.json").read_text(encoding="utf-8"))
-    ff=native_job/"prefix/ffmpeg"; stage=native_job/"stage"
+    ff=native_job/"prefix/ffmpeg"
     names=("avcodec-63","avformat-63","avutil-61")
     if receipt["state"]!="passed" or "ffmpeg" not in receipt["rebuilt"]:
         raise ValueError("requires successful source-built FFmpeg native job")
+    stage=verified_native_stage(native_job,receipt)
     for name in names:
         dll=name+".dll"
         if digest(file(ff/"bin"/dll))!=receipt["source_products"].get(dll) or digest(file(ff/"bin"/dll))!=digest(file(stage/dll)):
@@ -175,6 +192,7 @@ def compile_video_offscreen(builder, mpv, cb1, native_job, job):
     data={"schema":1,"mode":"video-offscreen-build-and-refuse-only","physical_output_tested":False,
           "fel_playback_tested":False,"helper_release_eligible":False,
           "native_receipt_sha256":digest(native_job/"receipt.json"),
+          "ffmpeg_headers":{p.relative_to(ff).as_posix():digest(p) for p in (ff/"include").rglob("*.h")},
           "sources":{p.name:digest(p) for p in sources},
           "vendor_manifest_sha256":digest(vendor/"VENDOR-MANIFEST.json"),
           "tools":{n:digest(p) for n,p in tools.items()},

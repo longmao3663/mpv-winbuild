@@ -22,6 +22,19 @@ class TvledContracts(unittest.TestCase):
         self.assertEqual(v, pathlib.Path("selected-mpv/third_party/kodi-tvled"))
         self.assertEqual(p, q/"tvled-v9")
 
+    def test_complete_stage_rejects_unknown_and_changed_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            job=pathlib.Path(d)
+            stage=job/"stage"
+            stage.mkdir()
+            lib=stage/"one.dll"
+            lib.write_bytes(b"one")
+            expected={"artifacts":{"stage/one.dll":helpers.digest(lib)}}
+            self.assertEqual(helpers.verified_native_stage(job,expected),stage)
+            lib.write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError,"inventory/hash"):
+                helpers.verified_native_stage(job,expected)
+
     def test_native_build_rejects_reused_ffmpeg(self):
         import json
         with tempfile.TemporaryDirectory() as d:
