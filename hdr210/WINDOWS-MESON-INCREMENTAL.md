@@ -1,0 +1,9 @@
+# Windows P4: libplacebo Meson generation contract
+
+`windows_meson_cache.plan(namespace_root, source, native_file, options, sdk_identity, tool_identity, reconfigure=False)` selects a stable build/prefix generation scoped to one task and build profile. Inputs must be verified SDK SHA inventories and toolchain/flags/environment identities, not versions alone. An SDK, native-file, option or tool fingerprint change or explicit `reconfigure=True` selects a different generation without deleting former builds. Ordinary source edits preserve the generated Meson directory and leave dependency detection to Ninja/Meson.
+
+Call under the exclusive workspace/task lock. Use `plan.setup_args(meson)` (None means do not repeat setup); call `invalidate_before_build(plan)` before running Ninja install, run all producer checks, then `finish(plan)` to seal every retained build/prefix file. Missing/corrupted cache entries cannot bypass validation. A failed or interrupted build has no passing seal, and requires a fresh generation. Never rewrite generated Meson paths or copy historical objects into a per-job directory and claim a same-source build.
+
+P4 integration still needs to select a stable task namespace in the native entry and record the exact generation and artifact hashes when copying into a per-job SDK. The current native-proof build deliberately uses fresh job directories: this module is not yet enabled in the ordinary whole-project command. FFmpeg is a separate producer with its own configuration and object-cache constraints.
+
+Validation (Windows, two Ninja workers): 6/6 offline unit tests; actual single-C-file shared-library fixture using host Meson/Ninja/GCC: cold setup 8.459 s, warm same generation without setup 1.124 s, one C source changed same generation without setup 1.398 s. This demonstrates the mechanism, not whole libplacebo or whole YU Player performance and not 2C/8GB machine qualification.
