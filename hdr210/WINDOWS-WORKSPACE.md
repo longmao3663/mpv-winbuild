@@ -1,4 +1,21 @@
-# Windows x64 workspace (development QA only)
+# Windows x64 workspace: current development procedure
+
+From a clean workspace root, import only the external dependency/tool packs once. This changes no source checkout and never overwrites an existing dependency pack. The import copies five named prefixes, rejects junctions/symlinks, verifies each original file against its copy, rewrites only package metadata containing the old absolute prefix, checks the resulting compiler/linker flags with the actual pkgconf, and records a local SHA-256 inventory. Do not commit the dependency snapshot or local receipts. The host still provides MSYS2 GCC, MSYS shell, Meson, Ninja and Visual Studio. This import is not a clean-room external toolchain rebuild.
+
+```powershell
+$root = (Resolve-Path .).Path
+$entry = "$root\src\mpv-winbuild\build.py"
+python -B $entry --root $root deps-import --from-deps <previous-dependency-directory>
+python -B $entry --root $root deps-verify
+python -B $entry --root $root build --source-ffmpeg --jobs 2
+python -B $entry --root $root verify
+```
+
+The default local snapshot is `deps/toolchains/windows-x64`; `--deps-root` selects a relocated, hash-verified snapshot. `--reuse-root` is an explicit old development mode; it is not proof of independence. Old receipts are historical evidence and must not be rewritten.
+
+## Previous QA baseline (historical)
+
+
 Use the root bootstrap from the `br_dev_dv` workspace repository. All eight `src` checkouts and the integration locks must match; preserve legacy checkouts. The baseline entry is `src/mpv-winbuild/build.py`. Pass `--root` explicitly when invoking it from another directory. Run from PowerShell:
 
 ```powershell

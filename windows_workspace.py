@@ -61,19 +61,28 @@ def run(argv,env,log,cwd=None):
 def regular(p):
     if not p.is_file(): raise ValueError(f"missing required input: {p}")
     return p
-def build(root,out,a,heads):
-    old=Path(a.reuse_root).resolve(strict=True);gcc=Path(a.gcc).resolve(strict=True)
+def build(root,out,a,heads,paths=None):
+    from windows_dependencies import verify as verify_deps, prefix_probe
+    paths=paths or {n:root/"src"/n for n in REPOS}
+    if a.reuse_root and a.deps_root:raise ValueError("choose only one dependency mode")
+    if a.reuse_root:
+        deps=(Path(a.reuse_root)/"deps").resolve(strict=True)
+        provenance={"mode":"legacy-explicit","source_build_acceptance":False}
+    else:
+        deps=Path(a.deps_root or root/"deps/toolchains/windows-x64").resolve(strict=True)
+        provenance={"mode":"verified-import",**verify_deps(deps),"pkgconf":prefix_probe(deps)}
+    gcc=Path(a.gcc).resolve(strict=True)
     if gcc.name.lower()!="gcc.exe": raise ValueError("--gcc must select UCRT64 gcc.exe")
-    deps=old/"deps"; up=deps/"ucrt64"; lp=deps/"lp-msys"; lua=deps/"lua52-msys"; src=root/"src"
+    up=deps/"ucrt64"; lp=deps/"lp-msys"; lua=deps/"lua52-msys"
     tools={x:tool(x) for x in ("meson.exe","ninja.exe","cmake.exe","ctest.exe")}
     pc=regular(up/"bin/pkgconf.exe"); tools.update(gcc=gcc,pkgconf=pc)
     runid=datetime.datetime.now().strftime("%Y%m%d-%H%M%S")+"-"+uuid.uuid4().hex[:6]
     job=inside(out,Path("build")/runid); job.mkdir(parents=True)
     log=job/"build.log"; prefix=job/"prefix"; cb=prefix/"cb1"; hdr=prefix/"hdr210"
     receipt={"schema":1,"id":runid,"profile":"qa","state":"building","sources":heads,"builder_revision":git(F.parent,"rev-parse","HEAD"),
-             "builder_files":{n:digest(F.parent/n) for n in ("windows_workspace.py","build.py")},"tools":{k:{"path":str(v),"sha256":digest(v)} for k,v in tools.items()},
+             "builder_files":{n:digest(F.parent/n) for n in ("windows_workspace.py","windows_dependencies.py","windows_ffmpeg.sh","build.py")},"tools":{k:{"path":str(v),"sha256":digest(v)} for k,v in tools.items()},
              "rebuilt":["libplacebo","hdr210-gpu","cb1","mpv"],"reused":["FFmpeg development libraries","libplacebo external build dependencies","libbluray runtime ABI","external toolchain/dependencies"],
-             "all_components_rebuilt":False,"physical_output_tested":False}
+             "all_components_rebuilt":False,"physical_output_tested":False,"dependency_inputs":provenance}
     save(job/"receipt.json",receipt)
     env=os.environ.copy()
     for key in ("CFLAGS","CPPFLAGS","LDFLAGS","CXXFLAGS","CC","CXX","CMAKE_TOOLCHAIN_FILE","PKG_CONFIG_SYSROOT_DIR","MESON_PACKAGE_CACHE_DIR"):env.pop(key,None)
@@ -102,7 +111,7 @@ def build(root,out,a,heads):
         native.write_text("[binaries]\n"+"".join(f"{k} = '{v.as_posix()}'\n" for k,v in items.items()),encoding="utf-8")
         # libplacebo is a producer of the custom DV ABI, never take an old DLL by name.
         fresh=prefix/"libplacebo"; lpb=job/"libplacebo"
-        go(meson,"setup",lpb,src/"libplacebo","--native-file",native,"--wrap-mode=nodownload","--buildtype=release",
+        go(meson,"setup",lpb,paths["libplacebo"],"--native-file",native,"--wrap-mode=nodownload","--buildtype=release",
            f"--prefix={fresh}","--libdir=lib","--bindir=bin","-Ddefault_library=shared","-Dtests=false","-Ddemos=false",
            "-Dglslang=disabled","-Dunwind=disabled","-Dvulkan=enabled","-Dd3d11=enabled","-Dopengl=enabled","-Dvk-proc-addr=enabled","-Dgl-proc-addr=enabled",
            "-Dshaderc=enabled","-Dlcms=enabled","-Ddovi=enabled","-Dlibdovi=enabled","-Dxxhash=enabled")
@@ -115,19 +124,19 @@ def build(root,out,a,heads):
             if not make.is_file():make=regular(bash.with_name("make.exe"))
             nasm=tool("nasm.exe"); ff=prefix/"ffmpeg"; ffb=job/"ffmpeg";ffb.mkdir()
             child=env.copy();child["MSYSTEM"]="UCRT64";child["CHERE_INVOKING"]="1"
-            run([bash,"--noprofile","--norc",F.with_name("windows_ffmpeg.sh").as_posix(),src/"ffmpeg",ff,up,lp,gcc.parent,make,nasm.parent,a.jobs],child,log,ffb)
+            run([bash,"--noprofile","--norc",F.with_name("windows_ffmpeg.sh").as_posix(),paths["ffmpeg"],ff,up,lp,gcc.parent,make,nasm.parent,a.jobs],child,log,ffb)
             bins.insert(0,ff/"bin");env["PATH"]=str(ff/"bin")+os.pathsep+env["PATH"]
             env["PKG_CONFIG_PATH"]=str(ff/"lib/pkgconfig")+os.pathsep+env["PKG_CONFIG_PATH"];env["PKG_CONFIG_LIBDIR"]=env["PKG_CONFIG_PATH"]
             receipt["rebuilt"].insert(1,"ffmpeg");receipt["reused"].remove("FFmpeg development libraries")
             receipt["ffmpeg_from_source"]={"revision":heads["ffmpeg"],"configure_script_sha256":digest(F.with_name("windows_ffmpeg.sh")),"compiler_sha256":digest(gcc),"make_sha256":digest(make),"nasm_sha256":digest(nasm)}
-        cm("hdr210",src/"hdr210-gpu",hdr,f"-DPython3_EXECUTABLE={sys.executable}",f"-DLIBPLACEBO_SDK={lp}",
+        cm("hdr210",paths["hdr210-gpu"],hdr,f"-DPython3_EXECUTABLE={sys.executable}",f"-DLIBPLACEBO_SDK={lp}",
            "-DHDR210_ENABLE_D3D11=ON","-DHDR210_ENABLE_VULKAN=ON",f"-DHDR210_DXC_EXECUTABLE={regular(deps/'dxc/bin/x64/dxc.exe')}",
            f"-DHDR210_SPIRV_VAL_EXECUTABLE={regular(up/'bin/spirv-val.exe')}",f"-DHDR210_SPIRV_DIS_EXECUTABLE={regular(up/'bin/spirv-dis.exe')}",
-           f"-DHDR210_VULKAN_INCLUDE_DIR={src/'libplacebo/3rdparty/Vulkan-Headers/include'}","-DBUILD_TESTING=ON")
+           f"-DHDR210_VULKAN_INCLUDE_DIR={paths['libplacebo']/'3rdparty/Vulkan-Headers/include'}","-DBUILD_TESTING=ON")
         go(tools["ctest.exe"],"--test-dir",job/"hdr210","--output-on-failure","-R","sdk_exports|embedded_assets|validate_spirv")
-        cm("cb1",src/"cb1/adapters/windows-sdr",cb,"-DCB1_D3D11_TESTS=ON")
+        cm("cb1",paths["cb1"]/"adapters/windows-sdr",cb,"-DCB1_D3D11_TESTS=ON")
         mp=job/"mpv"
-        go(meson,"setup",mp,src/"mpv","--native-file",native,"--wrap-mode=nodownload","--buildtype=release","-Dgpl=true","-Dlibmpv=true","-Dcplayer=true","-Ddefault_library=shared","-Dtests=true","-Dlua=lua52","-Dd3d11=enabled","-Dd3d-hwaccel=enabled","-Dvulkan=enabled","-Dgl=enabled","-Dhdr210=enabled",f"-Dhdr210-sdk={hdr}","-Dcb1-adapter=disabled","-Dcb1-native-stack=enabled","-Dcb1-d3d11-adapter=enabled","-Dmanpage-build=disabled","-Dhtml-build=disabled","-Dpdf-build=disabled")
+        go(meson,"setup",mp,paths["mpv"],"--native-file",native,"--wrap-mode=nodownload","--buildtype=release","-Dgpl=true","-Dlibmpv=true","-Dcplayer=true","-Ddefault_library=shared","-Dtests=true","-Dlua=lua52","-Dd3d11=enabled","-Dd3d-hwaccel=enabled","-Dvulkan=enabled","-Dgl=enabled","-Dhdr210=enabled",f"-Dhdr210-sdk={hdr}","-Dcb1-adapter=disabled","-Dcb1-native-stack=enabled","-Dcb1-d3d11-adapter=enabled","-Dmanpage-build=disabled","-Dhtml-build=disabled","-Dpdf-build=disabled")
         go(ninja,"-C",mp,"-j",a.jobs,"mpv.exe","mpv.com","libmpv-2.dll")
         stage=job/"stage";stage.mkdir()
         import collections
@@ -159,7 +168,7 @@ def build(root,out,a,heads):
         clean=env.copy();clean["PATH"]=str(system)+os.pathsep+os.environ["SystemRoot"]
         run([stage/"mpv.com","--no-config","--version"],clean,log,stage)
         run([stage/"mpv.com","--no-config","--no-terminal","--vo=null","--ao=null","--frames=3","av://lavfi:testsrc2=size=160x90:rate=24"],clean,log,stage)
-        run([sys.executable,"-B",src/"yuplayer/scripts/windows/verify_dv_runtime_abi.py",stage],clean,log,stage)
+        run([sys.executable,"-B",paths["yuplayer"]/"scripts/windows/verify_dv_runtime_abi.py",stage],clean,log,stage)
         receipt.update(state="passed",tests=["version (isolated PATH)","3-frame synthetic decode/null outputs","actual DV ABI/provider check and mpv_create"],artifacts={str(p.relative_to(job)):digest(p) for p in stage.iterdir()})
         save(job/"receipt.json",receipt);save(out/"latest.json",{"id":runid})
         print("Native runtime:",stage/"mpv.com")
@@ -233,17 +242,26 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root",type=Path,default=next((p for p in F.parents if (p/"init_workspace.py").is_file()),None))
     sub=parser.add_subparsers(dest="cmd",required=True)
-    for name in ("plan","build","verify","app","verify-app"):
+    for name in ("plan","build","verify","app","verify-app","deps-import","deps-verify"):
         s=sub.add_parser(name);s.add_argument("--profile",choices=["qa"],default="qa")
+        if name in ("deps-import","deps-verify"):
+            s.add_argument("--deps-root",type=Path)
+            if name=="deps-import":s.add_argument("--from-deps",type=Path,required=True)
         if name=="app":
             s.add_argument("--native",action="store_true",help="stage and verify the latest independently source-built native engine in a separate developer runtime");s.add_argument("--sdk-archive",required=True);s.add_argument("--sdk-lock");s.add_argument("--pub-cache",required=True)
         if name=="build":
-            s.add_argument("--source-ffmpeg",action="store_true",help="also compile current FFmpeg from source; retain the provisioned libbluray ABI");s.add_argument("--msys-root",default="C:/msys64");s.add_argument("--reuse-root",required=True);s.add_argument("--gcc",required=True);s.add_argument("--jobs",type=int,default=4)
+            s.add_argument("--source-ffmpeg",action="store_true",help="also compile current FFmpeg from source; retain the provisioned libbluray ABI");s.add_argument("--msys-root",default="C:/msys64");s.add_argument("--deps-root",help="verified relocatable toolchain (default deps/toolchains/windows-x64)");s.add_argument("--reuse-root",help="explicit historical dependency prefix; not independent QA");s.add_argument("--gcc",default="C:/msys64/ucrt64/bin/gcc.exe");s.add_argument("--jobs",type=int,default=4)
     a=parser.parse_args()
     if not a.root:parser.error("pass --root <workspace> before the subcommand")
     root=a.root.resolve(strict=True);out=inside(root,"out/windows-x64/qa")
     init=bootstrap(root)
     with init.workspace_lock(root):
+        if a.cmd in {"deps-import","deps-verify"}:
+            import windows_dependencies as dep
+            dest=(a.deps_root or root/"deps/toolchains/windows-x64").absolute()
+            if a.cmd=="deps-import":dep.provision(a.from_deps,dest)
+            else:print(json.dumps({**dep.verify(dest),"pkgconf":dep.prefix_probe(dest)},indent=2))
+            return
         heads=state(root)
         issues=init.verify_locks(root)
         if issues:raise ValueError("; ".join(issues))
