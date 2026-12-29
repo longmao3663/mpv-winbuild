@@ -3,6 +3,7 @@
 Caller holds the workspace lock for every command (including selection and build).
 The baseline remains untouched: tasks override only selected repositories.
 """
+import configparser
 import json
 import os
 from pathlib import Path
@@ -57,7 +58,7 @@ def branch_name(branch):
     return branch
 
 
-def clean_source(repo, *, ignored=False):
+def clean_source(repo, *, ignored=False, allowed=()):
     if Path(git(repo,'rev-parse','--show-toplevel')).resolve() != repo:
         raise ValueError(f'Incorrect repository root: {repo}')
     index = git(repo,'ls-files','-v').splitlines()
@@ -65,7 +66,7 @@ def clean_source(repo, *, ignored=False):
         raise ValueError(f'Hidden index entries: {repo}')
     lines = git(repo,'status','--porcelain','--untracked-files=all','--ignore-submodules=none',*(('--ignored=matching',) if ignored else ())).splitlines()
     # mpv's pinned ignored civetweb source is explicitly verified separately.
-    unexpected = [line for line in lines if not (ignored and repo.name=='mpv' and line in ('!! subprojects/cinema-civetweb/','!! subprojects/.wraplock'))]
+    unexpected = [line for line in lines if line not in allowed and not (ignored and repo.name=='mpv' and line in ('!! subprojects/cinema-civetweb/','!! subprojects/.wraplock'))]
     if unexpected:
         raise ValueError(f'Local changes/artifacts retained: {repo}')
 
@@ -82,18 +83,51 @@ def nested_spec(repo):
             raise ValueError('Invalid nested source entry')
         checked(repo,repo/rel)
         result[rel] = sha
-    if repo.name == 'mpv':
-        rel = 'subprojects/cinema-civetweb'
-        child = checked(repo,repo/rel)
-        if (child/'.git').exists():
-            result[rel] = git(child,'rev-parse','HEAD')
+    civet = civetweb_spec(repo)
+    if civet is not None:
+        result['subprojects/cinema-civetweb'] = civet[0]
     return result
+
+
+def civetweb_spec(repo):
+    """Resolve mpv's pinned wrap and tracked Meson patch, never trust child HEAD."""
+    rel='subprojects/cinema-civetweb.wrap'
+    wrap=checked(repo,repo/rel)
+    child=checked(repo,repo/'subprojects/cinema-civetweb')
+    if not wrap.exists() and not child.exists():
+        return None
+    wrapper_rel='subprojects/packagefiles/cinema-civetweb/meson.build'
+    wrapper=checked(repo,repo/wrapper_rel)
+    if not wrap.is_file() or not wrapper.is_file():
+        raise ValueError('Missing CivetWeb wrap or tracked Meson wrapper')
+    for source in (rel,wrapper_rel):
+        if git(repo,'ls-files','--',source)!=source:
+            raise ValueError('Untracked CivetWeb wrap or Meson wrapper')
+    cfg=configparser.ConfigParser(interpolation=None)
+    cfg.read(wrap,encoding='utf-8')
+    try:
+        spec=cfg['wrap-git']; sha=spec['revision']
+        url=spec['url'].lower().rstrip('/')
+        if url not in ('https://github.com/civetweb/civetweb','https://github.com/civetweb/civetweb.git') or not re.fullmatch(r'[0-9a-f]{40}',sha) or spec['directory']!='cinema-civetweb' or spec['patch_directory']!='cinema-civetweb':
+            raise ValueError('Unexpected CivetWeb wrap')
+    except KeyError as exc:
+        raise ValueError('Invalid CivetWeb wrap') from exc
+    return sha,wrapper
 
 
 def verify_nested(repo, spec, *, ignored=False):
     for rel, sha in spec.items():
         child = checked(repo, repo/rel)
-        clean_source(child, ignored=ignored)
+        allowed=()
+        if rel=='subprojects/cinema-civetweb':
+            pin, wrapper=civetweb_spec(repo)
+            generated=checked(repo,child/'meson.build')
+            if pin!=sha or not generated.is_file() or generated.read_bytes()!=wrapper.read_bytes():
+                raise ValueError('CivetWeb generated wrapper missing or differs from pinned tracked wrapper')
+            if git(child,'ls-files','--others','--exclude-standard','--','meson.build')!='meson.build':
+                raise ValueError('CivetWeb generated wrapper must be the single expected untracked file')
+            allowed=('?? meson.build',)
+        clean_source(child, ignored=ignored,allowed=allowed)
         if git(child,'rev-parse','HEAD') != sha:
             raise ValueError(f'Nested source revision differs: {repo.name}/{rel}')
     return spec
@@ -208,6 +242,11 @@ def create(root, args, heads):
             # Offline standalone clone of pinned baseline objects; no remote fetch.
             _git(base,'-c','core.autocrlf=false','clone','--local','--no-hardlinks','--no-checkout',source,target)
             _git(target,'-c','core.autocrlf=false','checkout','--detach',sha)
+            if rel=='subprojects/cinema-civetweb':
+                pin,wrapper=civetweb_spec(dst)
+                generated=checked(root,target/'meson.build')
+                if pin!=sha or generated.exists():raise ValueError('CivetWeb wrapper hydration would overwrite a file')
+                generated.write_bytes(wrapper.read_bytes())
         verify_nested(dst,nested[repo])
         clean_source(dst)
     # No manifest is issued until every source is proven usable.
