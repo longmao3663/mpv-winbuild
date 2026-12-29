@@ -21,6 +21,7 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from standalone_profile import profile_signature, render_config  # noqa: E402
+import build_provenance as provenance
 
 PROFILE_NAME = "linux-vulkan"
 EXTRA = (
@@ -527,7 +528,28 @@ def smoke(root: Path, profile: str, scratch_parent: Path, task_contract: Path | 
     print(f"Standalone portable mpv ({profile.upper()}) relocated run-mpv.sh IPC/menu/maps smoke PASS")
 
 
-def pack(stage_dir: Path, dist_dir: Path, profile: str) -> Path:
+def verify_publish_receipt(stage_dir, profile, receipt_path, workspace_root, hdr210_src):
+    require(profile == "full" and receipt_path and workspace_root and hdr210_src,
+            "Standalone publication requires the full baseline build receipt and source paths")
+    root = workspace_root.resolve(strict=True)
+    require(HERE.parent == (root/"src/mpv-winbuild").resolve() and
+            stage_dir.resolve() == (root/"out/linux-x64/full/stage/standalone").resolve(),
+            "Standalone publication must use the canonical baseline")
+    lock = json.loads((HERE/"cb1-full.lock.json").read_text())
+    repos = {k:root/v["path"] for k,v in lock["source"].items()}
+    repos.update({"mpv-winbuild":HERE.parent, "yuplayer":root/"src/yuplayer",
+                  "hdr210-gpu":hdr210_src.resolve(strict=True)})
+    actual = provenance.collect_sources(repos,lp_submodules=lock["libplacebo_submodules"])
+    data = json.loads(receipt_path.read_text())
+    inputs = data.get("inputs", {})
+    require("task" in inputs and inputs["task"] is None, "Standalone dev task cannot be published")
+    return provenance.verify_receipt(receipt_path, profile=profile, stage="standalone",
+        sources=actual, inputs=inputs, artifact_root=stage_dir, require_clean=True)
+
+
+def pack(stage_dir: Path, dist_dir: Path, profile: str, *, receipt_path=None,
+         workspace_root=None, hdr210_src=None) -> Path:
+    receipt = verify_publish_receipt(stage_dir, profile, receipt_path, workspace_root, hdr210_src)
     require(not os.environ.get("YU_TASK_CONTRACT"),
             "Refusing to publish standalone archive under YU_TASK_CONTRACT")
     raw_meta = json.loads((stage_dir / "manifest.json").read_text(encoding="utf-8"))
@@ -556,6 +578,8 @@ def pack(stage_dir: Path, dist_dir: Path, profile: str) -> Path:
             for rel in entries:
                 tf.add(stage_dir / rel, arcname=f"{stem}/{rel}", recursive=False, filter=norm)
         digest = sha(tmp_archive)
+        require(receipt == verify_publish_receipt(stage_dir, profile, receipt_path, workspace_root, hdr210_src),
+                "Standalone source or artifact modified during packaging")
         archive.hardlink_to(tmp_archive)
         try:
             with sidecar.open("x", encoding="ascii") as fp:
@@ -607,6 +631,9 @@ def main():
     pk.add_argument("stage_dir", type=Path)
     pk.add_argument("--dist-dir", type=Path, required=True)
     pk.add_argument("--profile", choices=("qa", "full"), default="full")
+    pk.add_argument("--build-receipt", type=Path, required=True)
+    pk.add_argument("--workspace-root", type=Path, required=True)
+    pk.add_argument("--hdr210-src", type=Path, required=True)
 
     a = p.parse_args()
     if a.cmd == "stage":
@@ -616,7 +643,8 @@ def main():
     elif a.cmd == "smoke":
         smoke(a.stage_dir, a.profile, a.scratch, task_contract=a.task_contract)
     elif a.cmd == "pack":
-        pack(a.stage_dir, a.dist_dir, a.profile)
+        pack(a.stage_dir, a.dist_dir, a.profile, receipt_path=a.build_receipt,
+             workspace_root=a.workspace_root, hdr210_src=a.hdr210_src)
 
 
 if __name__ == "__main__":

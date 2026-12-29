@@ -5,7 +5,7 @@
 Commands:
   build.py task create <name> --repos <csv> [--branch feat/<name>] [--profile full|qa]
   build.py task list
-  build.py task clean <name> [--force] [--delete-branch]
+  build.py task clean <name> [--delete-branch]
   build.py plan [--task <name>] [--profile full|qa] [--json]
   build.py build [--task <name>] [--profile full|qa] [--ui-only] [--skip-app] [--jobs 0]
   build.py verify [--task <name>] [--profile full|qa]
@@ -36,9 +36,9 @@ PROTECTED_BRANCHES = {"br_dev_dv", "main", "master", "HEAD"}
 
 def default_root() -> Path:
     # Default workspace root is two levels above <root>/src/mpv-winbuild/build.py -> <root>
-    cand = HERE.parents[1]
-    if (cand / "src/mpv-winbuild").is_dir():
-        return cand.resolve()
+    for cand in HERE.parents:
+        if (cand / "src/mpv-winbuild").is_dir():
+            return cand.resolve()
     return Path.cwd().resolve()
 
 
@@ -74,6 +74,12 @@ def git_is_dirty(repo: Path) -> bool:
 
 def cmd_task_create(a):
     root = a.root.resolve(strict=True)
+    with builder.acquire_build_lock(root, "task-create", no_wait=True):
+        return _cmd_task_create(a)
+
+
+def _cmd_task_create(a):
+    root = a.root.resolve(strict=True)
     task = builder.validate_task_name(a.name)
     _, lock, _ = builder.load_profile_lock(a.profile)
 
@@ -93,7 +99,7 @@ def cmd_task_create(a):
                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
         raise SystemExit(f"Invalid git branch name: {branch}")
 
-    ws_dir = root / "worktrees" / task
+    ws_dir = checked_path(root, root / "worktrees" / task, exists=False)
     ws_file = ws_dir / "workspace.json"
     if ws_dir.exists():
         raise SystemExit(f"Task directory already exists: {ws_dir}")
@@ -143,6 +149,7 @@ def cmd_task_create(a):
         }
         if private_base_revisions:
             manifest["private_base_revisions"] = private_base_revisions
+            manifest["private_base_source"] = str(hdr210_src)
         ws_file.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     except Exception:
         for base_repo, dst in reversed(created):
@@ -189,94 +196,148 @@ def cmd_task_list(a):
         print(f"{task:<18} {prof:<8} {branch:<22} {','.join(ov) or '-':<28} {state}")
 
 
-def _remove_worktree(base_repo: Path | None, dst: Path, *, force: bool = False):
-    if base_repo and base_repo.is_dir():
-        cmd = ["git", "-C", str(base_repo), "worktree", "remove"]
-        if force:
-            cmd.append("--force")
-        cmd.append(str(dst))
-        rc = subprocess.run(cmd).returncode
-        if rc != 0 and force and dst.exists():
-            shutil.rmtree(dst, ignore_errors=True)
-        subprocess.run(["git", "-C", str(base_repo), "worktree", "prune"],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    elif dst.exists():
-        shutil.rmtree(dst)
+def checked_path(root: Path, path: Path, *, exists=True) -> Path:
+    """Reject symlink traversal and anything outside the authorized root."""
+    if not path.is_relative_to(root):
+        raise RuntimeError(f"Path escapes workspace: {path}")
+    rel = path.relative_to(root)
+    if ".." in rel.parts:
+        raise RuntimeError(f"Path escapes workspace: {path}")
+    for parent in (path, *path.parents):
+        if parent == root:
+            break
+        if parent.is_symlink():
+            raise RuntimeError(f"Symlink not allowed in task path: {parent}")
+    if exists and not path.exists():
+        raise RuntimeError(f"Missing task path: {path}")
+    return path
 
 
-def _resolve_git_common_repo(worktree_dir: Path) -> Path | None:
-    if not (worktree_dir / ".git").exists():
-        return None
-    try:
-        common = git_out(worktree_dir, "rev-parse", "--git-common-dir")
-        common_path = Path(common)
-        if not common_path.is_absolute():
-            common_path = (worktree_dir / common_path).resolve()
-        return common_path.parent
-    except subprocess.CalledProcessError:
-        return None
+def checked_worktree(base: Path, dst: Path):
+    """Only a registered linked worktree of the expected repository may be used."""
+    if not (dst / ".git").is_file() or (dst / ".git").is_symlink():
+        raise RuntimeError(f"Not a linked git worktree: {dst}")
+    common = lambda p: Path(git_out(p, "rev-parse", "--path-format=absolute",
+                                   "--git-common-dir")).resolve(strict=True)
+    if common(dst) != common(base):
+        raise RuntimeError(f"Wrong git common-dir: {dst}")
+    if Path(git_out(dst, "rev-parse", "--show-toplevel")).resolve() != dst:
+        raise RuntimeError(f"Wrong worktree root: {dst}")
+    registered = git_out(base, "worktree", "list", "--porcelain").splitlines()
+    if f"worktree {dst}" not in registered:
+        raise RuntimeError(f"Unregistered git worktree: {dst}")
+
+
+def checked_manifest(root, task, hdr210_src=None):
+    builder.validate_task_name(task)
+    task_dir = checked_path(root, root / "worktrees" / task)
+    ws_file = checked_path(root, task_dir / "workspace.json")
+    data = json.loads(ws_file.read_text(encoding="utf-8"))
+    if data.get("schema") != 1 or data.get("task") != task:
+        raise RuntimeError("Invalid task manifest")
+    paths = {}
+    for priv, field in ((False, "overrides"), (True, "private_overrides")):
+        for name, rel in data.get(field, {}).items():
+            if name not in (("hdr210",) if priv else PUBLIC_REPOS):
+                raise RuntimeError("Unknown task override repository")
+            dst = task_dir / name
+            if rel != dst.relative_to(root).as_posix():
+                raise RuntimeError(f"Override must be canonical task path: {name}")
+            checked_path(root, dst)
+            # External private repositories need caller authorization, never trust
+            # an arbitrary common-dir read from a task's .git file.
+            base = (hdr210_src or root / "src/hdr210-gpu") if priv else root / "src" / name
+            base = base.resolve(strict=True)
+            checked_worktree(base, dst)
+            paths[name] = (base, dst)
+    return data, paths
+
+
+def ensure_removable(base, dst):
+    # The generated detached application contract is the sole tracked edit
+    # permitted in automatically materialized sources. Never discard an
+    # edited contract implicitly: require explicit restoration first.
+    if git_is_dirty(dst):
+        raise RuntimeError(f"Uncommitted changes; retain task worktree: {dst}")
+    # Require merged history; merely having a task branch/ref is insufficient.
+    # For an old detached pinned source the same ancestry proof protects it.
+    head = git_out(dst, "rev-parse", "HEAD")
+    if subprocess.run(["git", "-C", str(base), "merge-base", "--is-ancestor",
+                       head, "HEAD"]).returncode != 0:
+        raise RuntimeError(f"Task commit not integrated into baseline; retain: {dst}")
 
 
 def cmd_task_clean(a):
     root = a.root.resolve(strict=True)
     task = builder.validate_task_name(a.name)
-    ws_dir = root / "worktrees" / task
-    ws_file = ws_dir / "workspace.json"
-    if not ws_dir.exists():
-        raise SystemExit(f"Task directory not found: {ws_dir}")
-    data = json.loads(ws_file.read_text(encoding="utf-8")) if ws_file.is_file() else {}
-    branch = data.get("branch")
-    all_overrides = {**data.get("overrides", {}), **data.get("private_overrides", {})}
-
-    if not a.force:
-        dirty = []
-        for repo_name, rel in all_overrides.items():
-            p = root / rel
-            if p.exists() and (p / ".git").exists() and git_is_dirty(p):
-                dirty.append(f"{repo_name} ({rel})")
-        if dirty:
-            raise SystemExit(
-                "Refusing to clean task with uncommitted changes:\n  - "
-                + "\n  - ".join(dirty)
-                + "\nCommit/stash your changes or re-run with --force."
-            )
-
-    # 1) Remove detached worktrees under out/linux-x64/{qa,full}/tasks/<task>/
-    for prof in ("qa", "full"):
-        task_out = root / "out/linux-x64" / prof / "tasks" / task
-        if not task_out.exists():
-            continue
-        for sub in [task_out / "app-src", *sorted((task_out / "pinned-src").glob("*"))]:
-            if sub.exists():
-                base_repo = _resolve_git_common_repo(sub)
-                _remove_worktree(base_repo, sub, force=True)
-        shutil.rmtree(task_out, ignore_errors=True)
-        print(f"Removed task outputs: {task_out}")
-
-    # 2) Remove overridden repo worktrees under worktrees/<task>/
-    touched_bases = []
-    for repo_name, rel in all_overrides.items():
-        dst = (root / rel).resolve()
-        base_repo = _resolve_git_common_repo(dst)
-        if base_repo:
-            touched_bases.append((repo_name, base_repo))
-        if dst.exists():
-            _remove_worktree(base_repo, dst, force=a.force)
+    with builder.acquire_build_lock(root, "task-clean", no_wait=True):
+        if a.force:
+            raise RuntimeError("--force cannot bypass task source preservation")
+        data, paths = checked_manifest(root, task, a.hdr210_src)
+        ws_dir = root / "worktrees" / task
+        expected_names = {"workspace.json", *paths.keys()}
+        if set(p.name for p in ws_dir.iterdir()) != expected_names:
+            raise RuntimeError("Unexpected task workspace files; retain task for inspection")
+        detached = []
+        outputs = []
+        for prof in ("qa", "full"):
+            out = checked_path(root, root / "out/linux-x64" / prof / "tasks" / task, exists=False)
+            if not out.exists():
+                continue
+            outputs.append(out)
+            pinned = checked_path(root, out / "pinned-src", exists=False)
+            candidates = [(out / "app-src", "yuplayer")]
+            if pinned.exists():
+                candidates += [(child, child.name) for child in pinned.iterdir()]
+            for dst, name in candidates:
+                if not dst.exists() and not dst.is_symlink():
+                    continue
+                checked_path(root, dst)
+                if name not in ALLOWED_TASK_REPOS:
+                    raise RuntimeError(f"Unexpected detached worktree: {dst}")
+                base = ((a.hdr210_src or root / "src/hdr210-gpu") if name == "hdr210"
+                        else root / "src" / name).resolve(strict=True)
+                checked_worktree(base, dst)
+                detached.append((base, dst))
+        for base, dst in [*detached, *paths.values()]:
+            ensure_removable(base, dst)
+        if a.delete_branch:
+            branch = data.get("branch")
+            if not branch or branch in PROTECTED_BRANCHES:
+                raise RuntimeError("Missing or protected task branch")
+            for base, dst in paths.values():
+                # A branch switched by the developer might now contain other
+                # work; refuse instead of guessing which branch to delete.
+                if git_out(dst, "branch", "--show-current") != branch:
+                    raise RuntimeError(f"Task branch differs: {dst}")
+        # Preflight complete. Stop at the first failure; never rmtree a
+        # worktree if Git did not remove it successfully.
+        for base, dst in [*detached, *paths.values()]:
+            subprocess.run(["git", "-C", str(base), "worktree", "remove", str(dst)], check=True)
+            if dst.exists():
+                raise RuntimeError(f"Git left worktree in place: {dst}")
             print(f"Removed worktree: {dst}")
+        for out in outputs:
+            shutil.rmtree(out)
+        # No blanket deletion of the workspace: unexpected user files survive.
+        (ws_dir / "workspace.json").unlink()
+        ws_dir.rmdir()
+        if a.delete_branch:
+            for base, _ in paths.values():
+                subprocess.run(["git", "-C", str(base), "branch", "-d", branch], check=True)
 
-    shutil.rmtree(ws_dir, ignore_errors=True)
-    print(f"Removed task workspace: {ws_dir}")
 
-    # 3) Optionally delete task branches
-    if a.delete_branch and branch and branch not in PROTECTED_BRANCHES:
-        flag = "-D" if a.force else "-d"
-        for repo_name, base_repo in touched_bases:
-            if git_branch_exists(base_repo, branch):
-                rc = subprocess.run(["git", "-C", str(base_repo), "branch", flag, branch]).returncode
-                if rc == 0:
-                    print(f"Deleted branch '{branch}' in {repo_name}")
-                else:
-                    print(f"Warning: kept unmerged branch '{branch}' in {repo_name} (pass --force to delete)")
+def dispatch_task(a, raw_args):
+    if not getattr(a, "task", None) or a.cmd not in ("build", "plan", "verify"):
+        return False
+    root = a.root.resolve(strict=True)
+    _, paths = checked_manifest(root, a.task, getattr(a, "hdr210_src", None))
+    selected = paths.get("mpv-winbuild", (None, root / "src/mpv-winbuild"))[1]
+    script = checked_path(root, selected / "build.py")
+    if script.resolve(strict=True) == Path(__file__).resolve(strict=True):
+        return False
+    subprocess.run([sys.executable, "-B", script, *raw_args, "--root", root], check=True)
+    return True
 
 
 def cmd_plan(a):
@@ -424,14 +485,49 @@ def cmd_build(a):
 
 def cmd_verify(a):
     root = a.root.resolve(strict=True)
+    with builder.acquire_build_lock(root, "verify", no_wait=True):
+        return _cmd_verify(a)
+
+
+def _cmd_verify(a):
+    root = a.root.resolve(strict=True)
     _, lock, _ = builder.load_profile_lock(a.profile)
     clean = builder.clean_loader_env()
     sdk_script = (root / "src/yuplayer/scripts/linux/cb1_sdk.py").resolve(strict=True)
     standalone_script = (HDR210_DIR / "linux_cb1_standalone.py").resolve(strict=True)
 
+    common = builder.receipts.workspace_inputs(root, profile=a.profile,
+        lock_path=builder.load_profile_lock(a.profile)[0], options=builder.default_build_options())
+
+    def verify_provenance(out, paths, prefixes, *, ctx=None):
+        # A successful ABI load alone must not be called a trustworthy build.
+        # Verify the actual selected sources, component receipts, dependency/
+        # toolchain identities, stage closures and final artifact hashes too.
+        for comp in builder.receipts.COMPONENTS:
+            owner = (ctx["baseline_out"] if ctx and not ctx["rebuild"][comp] else out)
+            builder.receipts.verify_component(owner, comp, profile=a.profile, common=common,
+                paths=paths, prefixes=prefixes, lp_submodules=lock["libplacebo_submodules"])
+        owner = ctx["baseline_out"] if ctx and ctx["reuse_baseline_stage"] else out
+        builder.verify_stage_receipts(owner, paths, prefixes, a.profile, common, lock,
+                                      task=None if owner!=out else a.task)
+        sources = builder.receipts.all_sources(paths, lock["libplacebo_submodules"])
+        for stage, artifact in (("app",out/"app"),("standalone",out/"stage/standalone")):
+            if artifact.is_dir():
+                inputs = builder.receipts.stage_inputs(common,prefixes,task=a.task,app=stage=="app",
+                            stage_root=owner/"stage",app_dir=paths["yuplayer"],root=root)
+                builder.provenance.verify_receipt(out/"receipts"/(stage+".json"),
+                    profile=a.profile, stage=stage, sources=sources,inputs=inputs,
+                    artifact_root=artifact,require_clean=not a.task)
+
     if a.task:
-        ctx = builder.resolve_task_context(root, a.profile, a.task, lock, materialize=False)
+        ctx = builder.resolve_task_context(root, a.profile, a.task, lock, materialize=False,
+                                            hdr210_src=a.hdr210_src, common_inputs=common)
         task_out = ctx["task_out"]
+        paths = builder.publish_source_paths(root,ctx["src"],ctx["hdr210_src"],ctx["app_src"])
+        verify_provenance(task_out,paths,ctx["prefixes"],ctx=ctx)
+        task_app = ctx["app_src"]
+        if task_app.exists():
+            sdk_script = (task_app / "scripts/linux/cb1_sdk.py").resolve(strict=True)
         tc_path = task_out / "task-contract.json"
         use_tc = ctx["engine_changed"]
         extra = []
@@ -440,6 +536,8 @@ def cmd_verify(a):
                 raise SystemExit(f"Missing task contract: {tc_path} (run build first)")
             extra = ["--task-contract", str(tc_path)]
             clean["YU_TASK_CONTRACT"] = str(tc_path)
+            if not (task_out / "stage/embedded").is_dir() or not (task_out / "stage/native").is_dir():
+                raise SystemExit("Missing task SDK stage; build it before verification")
             if (task_out / "stage/embedded").is_dir():
                 builder.run(sys.executable, "-B", sdk_script, "verify",
                             task_out / "stage/embedded", "embedded", "--profile", a.profile, *extra, env=clean)
@@ -472,6 +570,9 @@ def cmd_verify(a):
         print(f"VERIFY PASS: task={a.task} profile={a.profile} (dev_task, non-publishable)")
     else:
         out_dir = (root / "out/linux-x64" / a.profile).resolve(strict=True)
+        paths = builder.publish_source_paths(root,builder.check_source(root,lock),
+                          builder.resolve_private_source(root,a.hdr210_src),root/"src/yuplayer")
+        verify_provenance(out_dir,paths,{comp:out_dir/"prefix"/comp for comp in builder.receipts.COMPONENTS})
         builder.run(sys.executable, "-B", sdk_script, "verify",
                     out_dir / "stage/embedded", "embedded", "--profile", a.profile, env=clean)
         builder.run(sys.executable, "-B", sdk_script, "verify",
@@ -508,8 +609,6 @@ def cmd_publish(a):
     ]
     if a.hdr210_src:
         cmd.extend(["--hdr210-src", str(a.hdr210_src.resolve(strict=True))])
-    if a.allow_dirty:
-        cmd.append("--allow-dirty")
     if a.no_wait:
         cmd.append("--no-wait")
     subprocess.run(cmd, check=True)
@@ -538,7 +637,8 @@ def main():
 
     tcl = tsub.add_parser("clean", help="safely remove task worktrees and task build outputs")
     tcl.add_argument("name", help="task name to clean")
-    tcl.add_argument("--force", action="store_true", help="remove even if worktree has uncommitted changes")
+    tcl.add_argument("--force", action="store_true", help=argparse.SUPPRESS)
+    tcl.add_argument("--hdr210-src", type=Path)
     tcl.add_argument("--delete-branch", action="store_true", help="also delete local task branch in touched repos")
     tcl.add_argument("--root", type=Path, default=root_default)
 
@@ -574,6 +674,7 @@ def main():
     v.add_argument("--task", help="dev task name (omit for baseline)")
     v.add_argument("--profile", choices=("qa", "full"), default="full")
     v.add_argument("--no-abi", action="store_true")
+    v.add_argument("--hdr210-src", type=Path)
     v.add_argument("--root", type=Path, default=root_default)
 
     # publish
@@ -582,11 +683,12 @@ def main():
     pub.add_argument("--profile", choices=("qa", "full"), default="full")
     pub.add_argument("--targets", default="app,standalone")
     pub.add_argument("--hdr210-src", type=Path)
-    pub.add_argument("--allow-dirty", action="store_true")
     pub.add_argument("--no-wait", action="store_true")
     pub.add_argument("--root", type=Path, default=root_default)
 
     a = p.parse_args()
+    if dispatch_task(a, sys.argv[1:]):
+        return
     if a.cmd == "task":
         if a.task_cmd == "create":
             cmd_task_create(a)
