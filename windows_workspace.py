@@ -306,6 +306,10 @@ def appbuild(root,out,a,heads,paths):
     archive=regular(Path(a.sdk_archive).resolve()) if a.sdk_archive else None
     lockfile=regular(Path(a.sdk_lock).resolve()) if a.sdk_lock else None
     if lockfile and not archive:raise ValueError("--sdk-lock needs --sdk-archive")
+    # Flutter invokes CMake's MSBuild target itself. Keep that invocation
+    # single-job and run the Dart AOT only after native/helper link jobs finish.
+    env["CMAKE_BUILD_PARALLEL_LEVEL"]="1"
+    env["CMAKE_BUILD_MAX_LINK_JOBS"]="1"
     for key in ("FLYNARWHAL_LOCAL_LIBMPV_SDK","FLYNARWHAL_LOCAL_LIBMPV_ARCHIVE","FLYNARWHAL_V8_COMPILE_ONLY_LOCK","FLYNARWHAL_NATIVE_QA_SDK","FLYNARWHAL_NATIVE_QA_MANIFEST_SHA256"):
         env.pop(key,None)
     env.update(PUB_CACHE=str(Path(a.pub_cache).resolve(strict=True)),FLUTTER_SUPPRESS_ANALYTICS="true",DART_SUPPRESS_ANALYTICS="true")

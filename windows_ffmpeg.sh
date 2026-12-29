@@ -35,7 +35,14 @@ if [[ -n "${10:-}" ]]; then
     cc="ccache gcc"
     cxx="ccache g++"
 fi
+# The workspace lock serializes native stages, but GNU make can still
+# start more than one large DLL/executable link. POSIX flock on the actual
+# generation-local file serializes every target LD invocation (also when
+# make uses more than two compile workers). The lock disappears on crash.
+link_lock="$(cygpath -au "$PWD")/.yu-ffmpeg-link.lock"
+[[ "$link_lock" != *" "* && -x /usr/bin/flock.exe ]] || { echo "Serial link tool/path unavailable" >&2; exit 1; }
 args=(--target-os=mingw32 --arch=x86_64 "--cc=$cc" "--cxx=$cxx"
+ "--ld=/usr/bin/flock -x -w 900 $link_lock gcc"
  --disable-debug --disable-doc --disable-stripping --disable-static --enable-shared
  --enable-pic --enable-runtime-cpudetect --enable-gpl --enable-version3
  --enable-dxva2 --enable-d3d11va --enable-d3d12va --enable-gmp --enable-gnutls
