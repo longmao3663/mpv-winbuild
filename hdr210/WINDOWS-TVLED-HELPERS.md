@@ -88,3 +88,38 @@ rc=0. Each stream used GPU copy (not GPU direct) for all pairs with no source
 CPU readback; no physical HDMI or audio output. A SEEK request is not proof
 of reopening/recovery at the target. This is a helper regression, not the
 new integrated native/app signed release.
+
+
+## Disarmed original host build
+
+An explicit offline NVAPI SDK directory is required for the three original
+host test programs. External SDK origin is NVIDIA/nvapi,
+51e5aae4bc40c3ccd3fb7d4dfd94256e7bfc496e, MIT. Provision the necessary
+13 root headers, x64 import library, license and README from immutable Git
+blobs; keep the locally generated per-file manifest and check its pin
+ae0922bcb5b4e89767f35a907087649157d6b64098446f88195fc7f348aa40a8.
+It is external input, not a locally compiled native DLL; do not copy
+an old QA helper or publish the local SDK inventory/archives.
+
+\`\`\`powershell
+python -B src/mpv-winbuild/windows_tvled_helpers.py --builder src/mpv-winbuild --mpv src/mpv --cb1 src/cb1 --native-job out/windows-x64/qa/build/<id> --video-job out/windows-x64/qa/tvled-video-001 --nvapi-sdk deps/offline-archives/nvapi-sdk --job out/windows-x64/qa/tvled-hosts-001
+\`\`\`
+
+The earlier video job must match the native receipt and the current vendor
+manifest; imported objects and libraries are checked by SHA. The script
+generates exact original owner and pattern host C++ using the original
+adapter/generators, compiles with KODI_EXACT_SAMPLE_LIVE=0 and links:
+
+- yu-tvled-v9-disarmed.exe: status-only/mocked controller; plain arguments
+  rejected;
+- yu-tvled-v9-original-owner-audit.exe: /OPT:NOREF link checks the full
+  original owner code, but there is no physical dispatch path;
+- kodi-tvled-pattern-disarmed.exe: original pattern self-check plus
+  explicit physical-role rejection.
+
+All three source-built and passed their status/mock and rejection checks.
+The PE direct/delay imports were separately verified against the complete
+native stage hashes and System32/API sets; no helper-local DLL shadow was
+allowed. NVAPI runtime driver's dynamic load/actual HDMI and signed helper
+cohort are out of scope of these offline claims. The new artifacts are
+explicitly diagnostic-only and not automatically installed in the app.

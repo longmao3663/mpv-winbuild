@@ -12,6 +12,10 @@ class TvledContracts(unittest.TestCase):
         self.assertEqual(helpers.CONTRACTS["p1-owner-lifetime-test"][0], ["--offscreen-lifecycle"])
         self.assertFalse(any("trial.exe" in n for n in helpers.CONTRACTS))
 
+    def test_import_parser_delayed_and_duplicates(self):
+        data="heading\n    AVUTIL-61.DLL\n    d3d11.dll\n more heading\n    avutil-61.dll\n    KERNEL32.dll\n"
+        self.assertEqual(helpers.import_names(data),["avutil-61.dll","d3d11.dll","kernel32.dll"])
+
     def test_file_rejects_missing(self):
         with tempfile.TemporaryDirectory() as d:
             with self.assertRaises(ValueError):

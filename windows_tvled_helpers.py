@@ -8,6 +8,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -158,7 +159,6 @@ def compile_video_offscreen(builder, mpv, cb1, native_job, job):
             raise RuntimeError(f"TV-led video command returned {child.returncode}, expected {expect}: {args[0]}; see {log}")
         return child.stdout.decode(errors="replace")
     run([sys.executable,"-B",file(qa/"v9-freeze-reference.py"),vendor])
-    import re
     for name in names:
         exports=run([tools["dumpbin"],"/nologo","/exports",stage/(name+".dll")])
         symbols=re.findall(r"^\s*\d+\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]+\s+(av\w+)\s*$",exports,re.M)
@@ -200,6 +200,149 @@ def compile_video_offscreen(builder, mpv, cb1, native_job, job):
     (job/"video-receipt.json").write_text(json.dumps(data,indent=2)+"\n",encoding="utf-8")
     return data
 
+
+def verify_nvapi(root):
+    root=Path(root).resolve(strict=True)
+    manifest=root/"nvapi-sdk-receipt.json"
+    if digest(file(manifest))!="ae0922bcb5b4e89767f35a907087649157d6b64098446f88195fc7f348aa40a8":
+        raise ValueError("external NVAPI SDK manifest pin differs")
+    j=json.loads(manifest.read_text(encoding="utf-8"))
+    if j.get("schema")!=1 or j.get("origin")!="https://github.com/NVIDIA/nvapi.git" or j.get("revision")!="51e5aae4bc40c3ccd3fb7d4dfd94256e7bfc496e" or j.get("license")!="MIT" or j.get("arch")!="x64":
+        raise ValueError("unexpected external NVAPI SDK revision")
+    expected=set(j["files"])
+    if not {"nvapi.h","NvApiDriverSettings.h","License.txt","amd64/nvapi64.lib"}<=expected:
+        raise ValueError("incomplete NVAPI inventory")
+    for name,row in j["files"].items():
+        p=root/name
+        if p.resolve()!=p or not p.is_relative_to(root) or not p.is_file():
+            raise ValueError("redirected NVAPI SDK entry: "+name)
+        raw=p.read_bytes()
+        blob=hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()
+        if len(raw)!=row["bytes"] or hashlib.sha256(raw).hexdigest()!=row["sha256"] or blob!=row["git_blob"]:
+            raise ValueError("NVAPI SDK pin mismatch: "+name)
+    actual={p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
+    if actual!=expected|{manifest.name}:raise ValueError("unexpected NVAPI SDK file")
+    return root,digest(manifest)
+
+
+def import_names(text):
+    return sorted({match.group(1).lower() for match in re.finditer(
+        r"^\s+([a-zA-Z0-9_.+-]+\.dll)\s*$",text,re.M|re.I)})
+
+
+def verify_helper_imports(exes,stage,tools,env):
+    # PE imports are a necessary but not sufficient closure proof. Dynamic
+    # authenticated NVAPI/native role loads remain governed by runtime checks.
+    dumpbin=file(tools["cl"].with_name("dumpbin.exe"))
+    sysdir=Path(env["SYSTEMROOT"])/"System32"
+    result={}
+    for exe in exes:
+        raw=subprocess.check_output([str(dumpbin),"/nologo","/dependents",str(exe)],
+                                    env=env,cwd=exe.parent,timeout=120)
+        names=import_names(raw.decode(errors="replace"))
+        if not names:raise ValueError("missing PE imports: "+exe.name)
+        deps={}
+        for name in names:
+            if (exe.parent/name).exists():raise ValueError("helper-local DLL shadows selected stage: "+name)
+            p=stage/name
+            if p.is_file():deps[name]={"origin":"verified-stage","sha256":digest(p)}
+            elif name.startswith(("api-ms-win-","ext-ms-win-")):
+                deps[name]={"origin":"Windows API set"}
+            elif (sysdir/name).is_file():deps[name]={"origin":"System32"}
+            else:raise ValueError("unresolved helper runtime import: "+name)
+        result[exe.name]=deps
+    return result
+
+
+def compile_disarmed_hosts(builder,mpv,cb1,native_job,video_job,nvapi,job):
+    """Compile status/controller, original Kodi pattern, and full original
+    owner audit against the freshly built carrier, with live dispatch OFF."""
+    builder,mpv,cb1,native_job,video_job,job=map(lambda p:Path(p).resolve(),(builder,mpv,cb1,native_job,video_job,job))
+    nvapi,nvapi_sha=verify_nvapi(nvapi)
+    qa,vendor,p1=source_paths(builder,mpv)
+    vr=json.loads(file(video_job/"video-receipt.json").read_text(encoding="utf-8"))
+    nr=json.loads(file(native_job/"receipt.json").read_text(encoding="utf-8"))
+    if vr.get("native_receipt_sha256")!=digest(native_job/"receipt.json") or vr.get("vendor_manifest_sha256")!=digest(vendor/"VENDOR-MANIFEST.json"):
+        raise ValueError("video helper source stage does not match this job")
+    stage=verified_native_stage(native_job,nr)
+    carrier_names=("DvGpuCarrier","DvRpuTransport","DvMappingTables","prepared","renderer","carrier","packet")
+    ff_names=("avcodec-63","avformat-63","avutil-61")
+    for n in [n+".obj" for n in carrier_names]+[n+".lib" for n in ff_names]:
+        if digest(file(video_job/n))!=vr["artifacts"].get(n):
+            raise ValueError("carrier artifact differs from this job: "+n)
+    tools,env=vs_tools(json.loads(file(p1/"stream15-build-lock.json").read_text(encoding="utf-8"))["toolchain"])
+    job.mkdir(parents=True,exist_ok=False)
+    env.update(TEMP=str(job),TMP=str(job))
+    env["PATH"]=str(stage)+os.pathsep+env["PATH"]
+    log=job/"host-build.log"
+    def run(args,expect=0):
+        args=list(map(str,args))
+        child=subprocess.run(args,cwd=job,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=300)
+        with log.open("ab") as stream:
+            stream.write(("\n> "+subprocess.list2cmdline(args)+"\n").encode())
+            stream.write(child.stdout)
+        if child.returncode!=expect:
+            raise RuntimeError(f"TV-led host command returned {child.returncode}, expected {expect}: {args[0]}; see {log}")
+    run([sys.executable,"-B",file(qa/"v9-freeze-reference.py"),vendor])
+    upstream=vendor/"upstream"; carrier=vendor/"carrier"; h=vendor/"sample-kodi-hdr42212"
+    dolby=upstream/"xbmc/cores/VideoPlayer/VideoRenderers/windows/dolby"
+    test=mpv/"test"; ff=native_job/"prefix/ffmpeg"
+    run([sys.executable,"-I",file(p1/"adapt.py"),h])
+    run([sys.executable,"-I",file(h/"generate-hdr-host.py"),upstream,"offline.hpp","offline-entry.inc","exact.inc"])
+    run([sys.executable,"-I",file(p1/"adapt-realowner.py"),h])
+    run([sys.executable,"-I",file(h/"generate-hdr-host.py"),upstream,file(h/"host-rate.hpp"),"realowner-entry.inc","realowner-exact.inc"])
+    run([sys.executable,"-I",file(h/"generate-hdr-host.py"),upstream,file(h/"host-rate.hpp"),
+         file(h/"hdr-wcg-enhanced-main.cpp"),"kodi-tvled-pattern-disarmed.cpp"])
+    common=["/nologo","/utf-8","/O2","/Gy","/MD","/D_WIN32_WINNT=0x0A00",
+            "/DNOMINMAX","/DWIN32_LEAN_AND_MEAN","/DHAVE_NVAPI=1","/DKODI_EXACT_SAMPLE_LIVE=0",
+            "/DKODI_TEST_RATE_2997=0","/DKODI_TEST_HDR_WCG_EXPECT=-1","/DYU_V9_STREAM15=1"]
+    for path in (job,video_job,cb1/"src",test,ff/"include",nvapi,dolby,
+                 upstream/"xbmc/rendering/dx",carrier/"include",carrier/"tests"):
+        common.append("/I"+str(path))
+    def obj(source,name=None):
+        source=file(source); out=job/((name or source.stem)+".obj")
+        flags=["/std:c11"] if source.suffix.lower()==".c" else ["/std:c++20","/EHsc"]
+        run([tools["cl"],*common,*flags,"/c","/Fo:"+str(out),source])
+        return out
+    controller=obj(p1/"controller.cpp")
+    owner=obj(qa/"tvled-v8-p6-owner-session.cpp")
+    decoder=obj(test/"windows-tvled-v9-decode.c")
+    main=obj(p1/"main.cpp","tvled-v9")
+    real=obj(p1/"realowner-compile.cpp")
+    pattern=obj(job/"kodi-tvled-pattern-disarmed.cpp")
+    carrier_objs=[video_job/(n+".obj") for n in carrier_names]
+    system=["d3d11.lib","dxgi.lib","user32.lib","shell32.lib","bcrypt.lib","advapi32.lib"]
+    def linked(name,objects,*libs,no_ref=False):
+        exe=job/name
+        run([tools["link"],"/nologo","/Brepro","/MACHINE:X64","/SUBSYSTEM:CONSOLE",
+             "/OPT:NOREF" if no_ref else "/OPT:REF","/out:"+str(exe), *objects,*libs])
+        return exe
+    ff_libs=[video_job/(n+".lib") for n in ff_names]
+    delay=["/DELAYLOAD:"+n+".dll" for n in ff_names]
+    code_libs=[*delay,"delayimp.lib",*ff_libs,nvapi/"amd64/nvapi64.lib",*system]
+    # All physical entry points in these outputs remain compiled out or
+    # unreachable. No release publisher names or signed cohort are created.
+    status=linked("yu-tvled-v9-disarmed.exe",[main,controller,owner,decoder,*carrier_objs],*code_libs)
+    audit=linked("yu-tvled-v9-original-owner-audit.exe",[real,owner,decoder,*carrier_objs],*code_libs,no_ref=True)
+    pat=linked("kodi-tvled-pattern-disarmed.exe",[pattern,*carrier_objs],nvapi/"amd64/nvapi64.lib",*system)
+    run([status,"--v9-status-json"])
+    run([status],expect=64)
+    run([audit,"--v9-realowner-audit-status"])
+    run([audit,"--one-shot"],expect=64)
+    run([pat,"--self-check"])
+    run([pat,"--one-shot"],expect=64)
+    imports=verify_helper_imports((status,audit,pat),stage,tools,env)
+    result={"schema":1,"mode":"disarmed-hosts","physical_output_tested":False,"helper_release_eligible":False,
+            "outputs":{p.name:digest(p) for p in (status,audit,pat)},"pe_imports":imports,
+            "native_receipt_sha256":digest(native_job/"receipt.json"),
+            "video_receipt_sha256":digest(video_job/"video-receipt.json"),
+            "nvapi_sdk_receipt_sha256":nvapi_sha,
+            "vendor_manifest_sha256":digest(vendor/"VENDOR-MANIFEST.json"),
+            "artifacts":{p.name:digest(p) for p in job.iterdir() if p.is_file()},
+            "physical_dispatch_refused":True}
+    (job/"host-receipt.json").write_text(json.dumps(result,indent=2)+"\n",encoding="utf-8")
+    return result
+
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--builder",type=Path,required=True)
@@ -207,7 +350,13 @@ if __name__=="__main__":
     parser.add_argument("--job",type=Path,required=True)
     parser.add_argument("--native-job",type=Path)
     parser.add_argument("--cb1",type=Path)
+    parser.add_argument("--video-job",type=Path)
+    parser.add_argument("--nvapi-sdk",type=Path)
     args=parser.parse_args()
+    if args.video_job:
+        if not (args.cb1 and args.native_job and args.nvapi_sdk): parser.error("--video-job requires --cb1 --native-job --nvapi-sdk")
+        print(json.dumps(compile_disarmed_hosts(args.builder,args.mpv,args.cb1,args.native_job,args.video_job,args.nvapi_sdk,args.job),indent=2))
+        sys.exit(0)
     if args.native_job:
         if not args.cb1: parser.error("--native-job requires --cb1")
         print(json.dumps(compile_video_offscreen(args.builder,args.mpv,args.cb1,args.native_job,args.job),indent=2))
