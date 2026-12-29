@@ -1,5 +1,7 @@
 # HDR210 Windows x64
 
+YU Player 的统一 Windows QA 工作区、源码构建与 Flutter 集成请使用 [WINDOWS-WORKSPACE.md](WINDOWS-WORKSPACE.md)；本文保留独立 HDR210 构建流程。
+
 从 mpv-winbuild 根目录使用 PowerShell 7。默认目标为 D3D11、静态 Lua 5.2.4、内嵌 CivetWeb 与 V5 页面。Vulkan 目标同时编入 D3D11 和 Vulkan，并设置 Vulkan 硬解与呈现。
 
 需要同时构建独立播放器和应用可调用的 DLL / .so？看 [双产物构建](DUAL-ARTIFACTS.md)。

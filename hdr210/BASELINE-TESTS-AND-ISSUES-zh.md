@@ -17,7 +17,7 @@
 
 | 状态 | 含义 |
 |---|---|
-| PASS-U1 | 当前版本实际执行通过，必须注明测试类型 |
+| PASS-U1 / PASS-W1 | 指定轮次实际执行通过，必须注明测试类型；W1见6.4 |
 | PASS-H | 历史版本执行通过，U1仍需复测 |
 | AUTO | 模拟/自动化/合成测试，不代表物理画质、听感 |
 | FAIL | 当前或历史失败，写版本 |
@@ -30,7 +30,7 @@ P0=阻塞播放/关键恢复/数据或显示状态完整性；P1=主要功能/�
 
 ## 2. 执行前提
 
-- 固定七仓提交、构建选项、子模块、SDK/ABI、二进制散列、OS/驱动、显示规格、片源信息和测试时点。核对真实加载库，禁止stock/custom同SONAME混用。
+- 固定各源码仓提交（现工作区含八仓）、构建选项、子模块、SDK/ABI、二进制散列、OS/驱动、显示规格、片源信息和测试时点。核对真实加载库，禁止stock/custom同SONAME混用。
 - 使用合成数据或用户依法提供的可读原盘/影片；真实NAS账号需已获授权，测试报告不保存凭据/私人日志。隔离profile、独立显示、mock或null音频；新增测试目录按已定工作区规则确认。
 - Windows 实体 HDMI 先在现场确认电视正常、其他播放器关闭，并获得许可；优先离屏→原图→短片→整片/恢复。未知恢复或无信号时停止后续实体测试、保留证据，不强删记录，不伪造确认。
 - 性能记录CPU/GPU/VRAM/RSS、丢帧、A/V PTS、队列峰值、解码/渲染/Present/等待 P50/P95/P99、seek/退出耗时；短样片不证明稳态4K。
@@ -308,6 +308,18 @@ R0 为2026-12-25 br_dev_dv源码审查基线；如未明确实测则注明“源
 | G-07 P2 | 双平台 U1 | 正式公开发布（含独立mpv/应用可移动闭包、许可证、安装/升级回退）未全部完成 | 待验L19/W18/DV-08；当前未发包 |
 | G-08 P1 | Win U1 | 全量同源重新构建、签名与实体复测 | W01-W18 PENDING，不重新署名旧SDK冒充U1 |
 | G-09 P2 | 双平台 U1 | libmpv离屏Render API Vulkan是后续研究；Linux worker与嵌入不同路径 | 未交付新接口；L20，不能宣称已接入上游Vulkan Render API |
+
+### 6.4 Windows 统一构建进展（2026-12-29）
+
+W1 基线：br_dev_dv mpv fef1d5d9、FFmpeg b584bb59、libplacebo 71062feb、CB1 a25c9470。构建框架 5b4cc2e 从源码编译了 FFmpeg、libplacebo、HDR210、CB1、mpv，然后使用授权 SDK 编译 Flutter 并在独立目录集成新引擎。以下是新一轮明确的离屏证据，旧版本的实体/实际 UI 播放用例仍保持各自状态。
+
+| ID | 开发状态、修改点及补测 |
+|---|---|
+| G-08 / W18 P1 | Windows QA 入口已实现；5b4cc2e 修正 MSYS 工具链路径，bd9dc4d 增加手动更新运行目录验收约束。初始化 12/12、凭证 7/7、共享回归 8/8；新引擎142文件、应用505文件，10个源编译 DLL 与本次产物完全匹配，x64、ABI/provider、mpv_create PASS-W1/AUTO。仍缺 FULL/完整依赖重建、签名与物理验收。 |
+| W1 编译/播放回归 | HDR210 3/3，mpv 5/5，Flutter 定向 27/27。两秒 Main10 HEVC/AAC 合成 MKV 软件解码至 EOF（null VO/AO）；不是物理上屏或真实 Dolby Vision 测试。 |
+| 新依赖、开发任务限制 | libbluray 最新源码已锁定，但 Windows 仍链接既有1.5.0 DLL；其他外部依赖和授权 Flutter SDK 编译输入复用。Windows 自动 task/create/list/clean 仍待开发；Linux入口除Windows分派外字节一致，不冒充本轮 Linux E2E 测试。 |
+
+具体步骤和运行目录、构建产物与收据的边界见 [Windows QA 指南](WINDOWS-WORKSPACE.md)。W1 不关闭既有 HDR/DV、恢复、真实 NAS/原盘或 UI 问题；不发布本机日志、隐私锁、二进制或证据文件。
 
 ## 7. 每轮问题闭环记录模板
 

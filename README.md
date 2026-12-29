@@ -1,5 +1,9 @@
 # mpv-winbuild
 
+## YU Player 双平台工作区
+
+日常统一入口为工作区根目录的 `src/mpv-winbuild/build.py`。Windows x64 QA 已实现源码构建、应用集成与运行目录验证；请参考 [Windows QA 构建说明](hdr210/WINDOWS-WORKSPACE.md) 及 [双平台基线和问题台账](hdr210/BASELINE-TESTS-AND-ISSUES-zh.md)。下文旧 HDR210 单独构建与新工作区 QA 是不同流程，不能将旧缓存标记为当前源版本。
+
 ## HDR210 Windows x64 统一构建
 
 在本仓库根目录用 **PowerShell 7** 运行 [hdr210/build.ps1](hdr210/build.ps1)。已有并列源码时直接运行 `.\hdr210\build.ps1`。仅检出本仓库时可用 `.\hdr210\build.ps1 -FetchSources -RestoreDeps` 从私有 Release 恢复依赖并构建。默认构建 D3D11 便携版。
