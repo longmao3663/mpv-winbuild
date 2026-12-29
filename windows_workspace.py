@@ -248,13 +248,21 @@ def build(root,out,a,heads,paths=None):
                 saved[kind]=import_prefix(location,dest,proof,kind,source)
             receipt["incremental_imports"]=saved
             finish_transaction(receipt["incremental_producers"])
-            for old,new in ((lp,prefix/"libplacebo"),(bd,prefix/"libbluray"),(ff,prefix/"ffmpeg")):
+            from windows_cohort import pkgconfig_view
+            views=[]; receipt["current_job_pkgconfig"]={}
+            prior_bins={str(p/"bin") for p in (lp,bd,ff)}
+            for old,new in ((ff,prefix/"ffmpeg"),(bd,prefix/"libbluray"),(lp,prefix/"libplacebo")):
                 bins=[new/"bin" if b==old/"bin" else b for b in bins]
-                env["PATH"]=str(new/"bin")+os.pathsep+env["PATH"]
+                view=job/"pkgconfig"/new.name
+                receipt["current_job_pkgconfig"][new.name]=pkgconfig_view(old,new,view);views.append(view)
             lp,bd,ff=prefix/"libplacebo",prefix/"libbluray",prefix/"ffmpeg"
             env["TMP"]=env["TEMP"]=str(job/"tmp")
-            env["PATH"]=str(hdr/"bin")+os.pathsep+env["PATH"]
-            env["PKG_CONFIG_PATH"]=str(cb/"lib/pkgconfig")+os.pathsep+env["PKG_CONFIG_PATH"];env["PKG_CONFIG_LIBDIR"]=env["PKG_CONFIG_PATH"]
+            env["PATH"]=os.pathsep.join(map(str,(hdr/"bin",ff/"bin",bd/"bin",lp/"bin")))+os.pathsep+os.pathsep.join(p for p in env["PATH"].split(os.pathsep) if p not in prior_bins)
+            env["PKG_CONFIG_PATH"]=os.pathsep.join(map(str,(cb/"lib/pkgconfig",*views,lua/"lib/pkgconfig",up/"lib/pkgconfig")))
+            env["PKG_CONFIG_LIBDIR"]=env["PKG_CONFIG_PATH"]
+            for name,expected in (("libavcodec",ff),("libavformat",ff),("libavutil",ff),("libswscale",ff),("libswresample",ff),("libbluray",bd),("libplacebo",lp)):
+                found=Path(sp.check_output([pc,"--variable=prefix",name],env=env,text=True).strip()).resolve()
+                if found!=expected:raise ValueError("Relocated pkg-config points outside the job: "+name)
         cm("hdr210",paths["hdr210-gpu"],hdr,*shader_args,f"-DPython3_EXECUTABLE={sys.executable}",f"-DLIBPLACEBO_SDK={lp}",
            "-DHDR210_ENABLE_D3D11=ON","-DHDR210_ENABLE_VULKAN=ON",f"-DHDR210_DXC_EXECUTABLE={regular(deps/'dxc/bin/x64/dxc.exe')}",
            f"-DHDR210_SPIRV_VAL_EXECUTABLE={regular(up/'bin/spirv-val.exe')}",f"-DHDR210_SPIRV_DIS_EXECUTABLE={regular(up/'bin/spirv-dis.exe')}",
