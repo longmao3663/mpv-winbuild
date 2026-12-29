@@ -181,11 +181,18 @@ def build(root,out,a,heads,paths=None):
         run([stage/"mpv.com","--no-config","--no-terminal","--vo=null","--ao=null","--frames=3","av://lavfi:testsrc2=size=160x90:rate=24"],clean,log,stage)
         run([sys.executable,"-B",paths["yuplayer"]/"scripts/windows/verify_dv_runtime_abi.py",stage],clean,log,stage)
         if a.source_ffmpeg:
+            run([sys.executable,"-B",F.with_name("windows_bluray.py"),"--verify-stage",stage],clean,log,stage)
             from windows_native_sdk import create_sdk
             sdk_products={**products,"mpv.exe":mp/"mpv.exe","mpv.com":mp/"mpv.com"}
             sdk=create_sdk(job=job,src=paths,gcc=gcc,bins=bins,heads=heads,stage=stage,
                            ffprobe=ff/"bin/ffprobe.exe",products=sdk_products)
             receipt["native_sdk"]={"manifest_sha256":sdk["manifest_sha256"],"path":"sdk","publishable":False}
+            codec_env=env.copy();codec_env["PATH"]=str(stage)+os.pathsep+clean["PATH"]
+            run([sys.executable,"-B",F.with_name("test_windows_bluray.py"),"--fixture",job/"bdmv-fixture",ff/"bin/ffmpeg.exe"],codec_env,log)
+            # The test fixture writer only generates the files. Prove the full
+            # BLURAY demux to decoder path again using this job's staged mpv.
+            run([stage/"mpv.com","--no-config","--vo=null","--ao=null","--frames=24",
+                 "bd://0","--bluray-device="+str(job/"bdmv-fixture")],clean,log,stage)
         receipt.update(state="passed",tests=["version (isolated PATH)","3-frame synthetic decode/null outputs","actual DV ABI/provider check and mpv_create"],artifacts={str(p.relative_to(job)):digest(p) for p in stage.iterdir()})
         save(job/"receipt.json",receipt);save(out/"latest.json",{"id":runid})
         print("Native runtime:",stage/"mpv.com")
