@@ -9,17 +9,70 @@
 #include "p1-supervisor-native-transport.h"
 #include <cstdio>
 #include <cwchar>
+
+#if defined(YU_P1_SAME_SOURCE_QA)
+#if defined(YU_P1_PINNED_RELEASE) || !defined(KODI_EXACT_SAMPLE_LIVE) || KODI_EXACT_SAMPLE_LIVE
+#error The same-source QA trial cannot dispatch physical roles or join a signed release
+#endif
+#include "p1-shadow-audio-pin.h"
+#include "p1-audio-session.h"
+static int same_source_audio_audit(){
+ candidate_pin::Guard guard; UniqueAudioRuntime unique;
+ // The build generates a small silent WAV as the exact immutable diagnostic
+ // sample. No endpoint is named, and both VO and AO are explicitly null.
+ if(!guard.verify(true,true)||!unique.load())return 66;
+ namespace au=tvled_p1_audio;
+ au::Session audio;
+ if(!audio.open(p1app::utf8(candidate_pin::film_path),au::Sink::Null,false)){
+  printf("audio open: %s\n",audio.error().c_str());return 67;
+ }
+ const auto until=GetTickCount64()+8000;
+ while(!audio.loaded()&&GetTickCount64()<until){
+  if(audio.poll()==au::Phase::Failed){printf("audio load: %s\n",audio.error().c_str());return 68;}
+  Sleep(2);
+ }
+ if(!audio.loaded()||!audio.pause(false))return 69;
+ bool observed=false;
+ while(GetTickCount64()<until){
+  auto phase=audio.poll();
+  if(phase==au::Phase::Failed){printf("audio playback: %s\n",audio.error().c_str());return 70;}
+  if(phase==au::Phase::Eof){
+   printf("same-source P1 null audio EOF=%d physical=false\n",int(observed));return observed?0:71;
+  }
+  if(audio.output_status()==au::AOStatus::Pcm&&audio.output().ao=="null")observed=true;
+  Sleep(2);
+ }
+ return 72;
+}
+#endif
 #if defined(YU_P1_CB1_MASTER) && !defined(YU_P1_PINNED_RELEASE)
 #include "p1-title-test.inc"
 static int audit_master(){
  candidate_pin::Guard sdk;if(!sdk.verify(true,false))return 66;
+#ifdef YU_P1_SAME_SOURCE_QA
+ // This isolated QA fixture is generated from a known synthetic P7 sample.
+ // Retain an immutable read handle before reusing the original Master audit.
+ #include "p1-master-audit-pin.inc"
+ if(!qa_master_available)return 64;
+ candidate_pin::Held fixture(CreateFileW(qa_master_path,GENERIC_READ,FILE_SHARE_READ,nullptr,
+                OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+ LARGE_INTEGER length{};BY_HANDLE_FILE_INFORMATION info{};
+ if(fixture.h==INVALID_HANDLE_VALUE||!candidate_pin::expected_path(fixture.h,qa_master_path)||
+    !GetFileInformationByHandle(fixture.h,&info)||(info.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT)||
+    !GetFileSizeEx(fixture.h,&length)||uint64_t(length.QuadPart)!=qa_master_bytes||
+    !candidate_pin::digest(fixture.h,0,qa_master_bytes,qa_master_sha))return 66;
+ const auto master_fixture=p1app::utf8(qa_master_path);
+ const auto* source_path=master_fixture.c_str();
+#else
+ const auto* source_path=R"(D:\tvled-workspace\br_dev_dv\qa\v9-core15\master\fel23976.mp4)";
+#endif
  Microsoft::WRL::ComPtr<ID3D11Device> device;
  if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
      nullptr,0,D3D11_SDK_VERSION,&device,nullptr,nullptr)))return 67;
  for(unsigned epoch=1;epoch<=2;epoch++){
   P1MasterGpu master;
   if(!master.open(device.Get(),epoch)){printf("master open error %lu\n",GetLastError());return 68;}
-  p1_video_request req{R"(D:\tvled-workspace\br_dev_dv\qa\v9-core15\master\fel23976.mp4)",device.Get(),
+  p1_video_request req{source_path,device.Get(),
       epoch==1?0:83000,epoch,10000,&master,[](void*)->int{return P1_CONTINUE;},
       [](void* opaque,unsigned e,AVFrame* b,AVFrame* el,int64_t us,int64_t)->int{
        auto& gpu=*static_cast<P1MasterGpu*>(opaque);
@@ -42,6 +95,16 @@ static int audit_master(){
 int run_explicit_p1_role(int,wchar_t**);
 int run_kodi_exit_helper(int,wchar_t**)noexcept;
 int wmain(int argc,wchar_t** v){
+#if defined(YU_P1_SAME_SOURCE_QA)
+ // Compile and link the real trial roles below, but this QA binary admits
+ // only the verified null-AO test and the original nonphysical descriptor.
+ // In particular, never dispatch owner/helper/preflight or read the display.
+ if(argc==2&&!wcscmp(v[1],L"--p1-same-source-audio-offscreen"))return same_source_audio_audit();
+ #ifdef YU_P1_CB1_MASTER
+ if(argc==2&&!wcscmp(v[1],L"--p1-same-source-master-offscreen"))return audit_master();
+ #endif
+ if(argc!=2||wcscmp(v[1],L"--p1-trial-describe-json"))return 64;
+#endif
  // Same early dispatch as xbmc/platform/win32/WinMain.cpp. No normal
  // player, renderer or playback IPC is initialized in either Kodi helper.
  if(argc>1&&!wcscmp(v[1],L"--dv-exit-helper")){

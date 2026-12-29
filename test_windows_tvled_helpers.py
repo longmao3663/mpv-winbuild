@@ -39,6 +39,25 @@ class TvledContracts(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"inventory/hash"):
                 helpers.verified_native_stage(job,expected)
 
+    def test_ffmpeg_provenance_allows_verified_source_cache_hit(self):
+        rev="1"*40
+        rc={"state":"passed","sources":{"ffmpeg":rev},"rebuilt":[],
+            "ffmpeg_from_source":{"revision":rev,**{n:"f"*64 for n in
+                 ("configure_script_sha256","compiler_sha256","make_sha256","nasm_sha256")}}}
+        self.assertTrue(helpers.source_ffmpeg_provenance(rc))
+        rc["ffmpeg_from_source"]["revision"]="2"*40
+        self.assertFalse(helpers.source_ffmpeg_provenance(rc))
+
+    def test_native_prefix_mapping_rejects_outside(self):
+        with tempfile.TemporaryDirectory() as d:
+            job=pathlib.Path(d)
+            selected=job/"prefix/ffmpeg"
+            selected.mkdir(parents=True)
+            receipt={"source_prefixes":{"ffmpeg":"prefix/ffmpeg"}}
+            self.assertEqual(helpers.native_prefix(job,receipt,"ffmpeg","unused"),selected.resolve())
+            with self.assertRaisesRegex(ValueError,"escapes"):
+                helpers.native_prefix(job,{"source_prefixes":{"ffmpeg":"../other"}},"ffmpeg","unused")
+
     def test_native_build_rejects_reused_ffmpeg(self):
         import json
         with tempfile.TemporaryDirectory() as d:

@@ -123,3 +123,51 @@ native stage hashes and System32/API sets; no helper-local DLL shadow was
 allowed. NVAPI runtime driver's dynamic load/actual HDMI and signed helper
 cohort are out of scope of these offline claims. The new artifacts are
 explicitly diagnostic-only and not automatically installed in the app.
+
+
+## Actual P1 trial executable, unsigned QA only
+
+The true trial CLI and full native observer/owner role translation units
+are rebuilt in the same helper pipeline, including the original fixed-DRS
+generator, MPLS timeline and restricted import libraries, and the original
+CB1 Master source. Enable the mpv Meson option `windows-p1-audio` for the
+separate named PE target. It links the current shared libmpv objects into
+libmpv-p1-audio.dll; it is not renamed libmpv-2.dll. The formal loader contract
+prohibits imports or loaded handles to libmpv-2.dll in this owner process.
+
+For a source-built native job including this target, call the helper with
+--trial-host-job <verified disarmed host job>, --video-job <verified video
+job>, --native-job <current native job>, --nvapi-sdk, --builder, --mpv,
+--cb1 and an unused --job. Optional --fel-fixture selects the previously
+verified six-frame synthetic sample by content identity. The native
+receipt's source_prefixes and source_products must prove the FFmpeg,
+libbluray, libplacebo, CB1 and uniquely named audio providers; incremental
+source cache hits are accepted only after current receipt and byte checks.
+
+The build generates exact runtime closure, audio and Master module pins
+from actual built files and only under YU_P1_SAME_SOURCE_QA. This is
+compile-time mutually exclusive with YU_P1_PINNED_RELEASE and live mode.
+The true trial EXE name is retained only inside its isolated job.
+All physical roles, readback, preflight, helper or release commands reject
+before invoking those paths. The /OPT:NOREF link still checks the full
+original role object. No publisher key, signed manifest or app config
+granting physical authority is generated.
+
+Initial independent stage proof independently built all 301 new mpv
+objects/links for the named audio DLL, then built the actual trial against
+the previously proven FFmpeg/LP/CB1 and newly source-built libbluray.
+That proof is deliberately marked integrated_native_job=false, not the
+eventual current single native job. The explicit separate-audio and
+separate-bluray audit options require independent source target/build-log
+proof receipts and only run this QA binary. They must never be used by
+ordinary release or native SDK build entry points.
+
+Actual trial regression: null-AO silent PCM EOF=1; pinned DLL set 141 files;
+actual loaded audio client ABI 131079; no standard libmpv-2.dll loaded.
+The original CB1 Master offscreen audit completed 6 paired FEL frames in
+epoch 1 and all 4 expected paired frames after seek to 83 ms in epoch 2.
+Every frame accepted the Master render and commit; wrong-epoch commit
+rejected, correct descriptors verified. No swapchain, audio device, HDMI
+or physical picture confirmation. These are useful P3 source/ABI/FEL
+development proofs, but the signed product release/portable app integration
+and actual TV-led restore are separate outstanding requirements.
