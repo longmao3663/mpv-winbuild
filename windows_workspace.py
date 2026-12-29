@@ -386,17 +386,18 @@ def main():
     import windows_tasks as tasks
     sub=parser.add_subparsers(dest="cmd",required=True)
     tasks.add_parser(sub)
-    for name in ("plan","build","verify","app","verify-app","helpers","deps-import","deps-verify"):
+    for name in ("plan","build","verify","app","verify-app","helpers","qa-cycle","deps-import","deps-verify"):
         s=sub.add_parser(name);s.add_argument("--profile",choices=["qa","full"],default="qa")
         if not name.startswith("deps-"):s.add_argument("--task")
         if name in ("deps-import","deps-verify"):
             s.add_argument("--deps-root",type=Path)
             if name=="deps-import":s.add_argument("--from-deps",type=Path,required=True)
-        if name=="helpers":
+        if name in ("helpers","qa-cycle"):
             s.add_argument("--nvapi-sdk",type=Path,required=True);s.add_argument("--fel-fixture",type=Path)
-        if name=="app":
+        if name=="qa-cycle":s.add_argument("--fixture-root",type=Path,required=True)
+        if name in ("app","qa-cycle"):
             s.add_argument("--native",action="store_true",help="compile and link against the current verified native job SDK (default without an archive)");s.add_argument("--sdk-archive");s.add_argument("--sdk-lock");s.add_argument("--pub-cache",required=True)
-        if name=="build":
+        if name in ("build","qa-cycle"):
             s.add_argument("--incremental",action="store_true",help="verified task-local persistent producer builds");s.add_argument("--reconfigure",action="store_true",help="create fresh incremental producer generations");s.add_argument("--source-ffmpeg",action=argparse.BooleanOptionalAction,default=True,help="compile FFmpeg and the pinned Blu-ray/UDF provider from source (default); --no-source-ffmpeg is compatibility-only");s.add_argument("--msys-root",default="C:/msys64");s.add_argument("--ccache",metavar="CCACHE.EXE",help="optional content-checked compiler cache, private per task/profile");s.add_argument("--deps-root",help="verified relocatable toolchain (default deps/toolchains/windows-x64)");s.add_argument("--reuse-root",help="explicit historical dependency prefix; not independent QA");s.add_argument("--gcc",default="C:/msys64/ucrt64/bin/gcc.exe");s.add_argument("--jobs",type=int,default=0)
     a=parser.parse_args()
     if not a.root:parser.error("pass --root <workspace> before the subcommand")
@@ -417,6 +418,10 @@ def main():
         if F.parent!=paths["mpv-winbuild"]:raise ValueError("use the build.py in this task's selected mpv-winbuild worktree")
         attest_selected(paths,heads)
         if a.cmd=="plan":print(json.dumps({"sources":heads,"platform":"windows-x64","native":["libplacebo","libbluray+libudfread","ffmpeg","hdr210-gpu","cb1","mpv","QA SDK"],"external":["provisioned toolchain and external codec libraries"],"source_paths":{k:str(v) for k,v in paths.items()}},indent=2));return
+        if a.cmd=="qa-cycle":
+            if not a.fel_fixture:raise ValueError("qa-cycle requires the explicit verified --fel-fixture")
+            from windows_qa_cohort import workflow
+            workflow(root,out,a,heads,paths);return
         if a.cmd=="helpers":
             from windows_p3_helpers import execute
             native=verified(out,heads)
