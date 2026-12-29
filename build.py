@@ -23,6 +23,12 @@ import sys
 
 sys.dont_write_bytecode = True
 
+if sys.platform == "win32":
+    from windows_workspace import main as windows_main
+    if __name__ == "__main__":
+        windows_main()
+    raise SystemExit(0)
+
 if not sys.platform.startswith("linux"):
     raise SystemExit("This unified entry point currently supports Linux only. "
                      "Windows: use hdr210/build.ps1 or the existing V9 workspace entry point (P3 pending).")

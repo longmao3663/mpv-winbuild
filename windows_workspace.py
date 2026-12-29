@@ -1,0 +1,203 @@
+"""Windows x64 development build; no physical display changes, signing or packaging."""
+import argparse
+import contextlib
+import datetime
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess as sp
+import sys
+import uuid
+
+REPOS = ("mpv-winbuild","ffmpeg","libplacebo","cb1","hdr210-gpu","mpv","yuplayer","libbluray")
+F = Path(__file__).resolve()
+def git(repo,*args):
+    return sp.check_output(["git","-C",str(repo),*args],text=True,encoding="utf-8").strip()
+def digest(path):
+    h=hashlib.sha256()
+    with open(path,"rb") as f:
+        for block in iter(lambda:f.read(1<<20),b""): h.update(block)
+    return h.hexdigest()
+def inside(root,rel):
+    p=root/rel
+    if Path(rel).is_absolute() or ".." in Path(rel).parts or not p.is_relative_to(root) or p.resolve()!=p: raise ValueError(f"redirected workspace path: {p}")
+    return p
+def save(path,obj):
+    tmp=path.with_suffix("."+uuid.uuid4().hex+".tmp")
+    tmp.write_text(json.dumps(obj,indent=2,sort_keys=True)+"\n",encoding="utf-8")
+    os.replace(tmp,path)
+def tool(name):
+    x=shutil.which(name)
+    if not x: raise ValueError(f"tool not found: {name}")
+    return Path(x).resolve()
+def state(root):
+    repos={}
+    for name in REPOS:
+        p=inside(root,Path("src")/name)
+        head=git(p,"rev-parse","HEAD")
+        if git(p,"symbolic-ref","--short","HEAD")!="br_dev_dv" or head!=git(p,"rev-parse","origin/br_dev_dv"):
+            raise ValueError(f"{name}: requires clean synchronized br_dev_dv (run init_workspace.py)")
+        if git(p,"status","--porcelain","--untracked-files=normal"): raise ValueError(f"{name}: local changes")
+        repos[name]=head
+    return repos
+def bootstrap(root):
+    import importlib.util
+    spec=importlib.util.spec_from_file_location("yu_root_init",inside(root,"init_workspace.py"))
+    init=importlib.util.module_from_spec(spec);spec.loader.exec_module(init)
+    return init
+def run(argv,env,log,cwd=None):
+    cmd=list(map(str,argv))
+    print(">",sp.list2cmdline(cmd),flush=True)
+    with log.open("ab") as out:
+        out.write(("\n> "+sp.list2cmdline(cmd)+"\n").encode());out.flush()
+        rc=sp.run(cmd,env=env,cwd=cwd,stdout=out,stderr=sp.STDOUT).returncode
+    if rc:
+        print(log.read_bytes()[-5000:].decode(errors="replace"),file=sys.stderr)
+        raise RuntimeError(f"{Path(cmd[0]).name} returned {rc}; see {log}")
+def regular(p):
+    if not p.is_file(): raise ValueError(f"missing required input: {p}")
+    return p
+def build(root,out,a,heads):
+    old=Path(a.reuse_root).resolve(strict=True);gcc=Path(a.gcc).resolve(strict=True)
+    if gcc.name.lower()!="gcc.exe": raise ValueError("--gcc must select UCRT64 gcc.exe")
+    deps=old/"deps"; up=deps/"ucrt64"; lp=deps/"lp-msys"; lua=deps/"lua52-msys"; src=root/"src"
+    tools={x:tool(x) for x in ("meson.exe","ninja.exe","cmake.exe","ctest.exe")}
+    pc=regular(up/"bin/pkgconf.exe"); tools.update(gcc=gcc,pkgconf=pc)
+    runid=datetime.datetime.now().strftime("%Y%m%d-%H%M%S")+"-"+uuid.uuid4().hex[:6]
+    job=inside(out,Path("build")/runid); job.mkdir(parents=True)
+    log=job/"build.log"; prefix=job/"prefix"; cb=prefix/"cb1"; hdr=prefix/"hdr210"
+    receipt={"schema":1,"id":runid,"profile":"qa","state":"building","sources":heads,"builder_revision":git(F.parent,"rev-parse","HEAD"),
+             "builder_files":{n:digest(F.parent/n) for n in ("windows_workspace.py","build.py")},"tools":{k:{"path":str(v),"sha256":digest(v)} for k,v in tools.items()},
+             "rebuilt":["libplacebo","hdr210-gpu","cb1","mpv"],"reused":["FFmpeg development libraries","libplacebo external build dependencies","libbluray runtime ABI","external toolchain/dependencies"],
+             "all_components_rebuilt":False,"physical_output_tested":False}
+    save(job/"receipt.json",receipt)
+    env=os.environ.copy()
+    for key in ("CFLAGS","CPPFLAGS","LDFLAGS","CXXFLAGS","CC","CXX","CMAKE_TOOLCHAIN_FILE","PKG_CONFIG_SYSROOT_DIR","MESON_PACKAGE_CACHE_DIR"):env.pop(key,None)
+    bins=[hdr/"bin",lp/"bin",lua/"bin",up/"bin",gcc.parent,Path(sys.executable).parent,tools["meson.exe"].parent,tools["ninja.exe"].parent,tool("git.exe").parent]
+    env.update(PATH=os.pathsep.join(map(str,bins))+os.pathsep+str(Path(os.environ["SystemRoot"])/"System32")+os.pathsep+os.environ["SystemRoot"],
+               CCACHE_DISABLE="1",PKG_CONFIG=str(pc),PKG_CONFIG_PATH=os.pathsep.join(str(p/"lib/pkgconfig") for p in (cb,lp,lua,up)))
+    env["PKG_CONFIG_LIBDIR"]=env["PKG_CONFIG_PATH"]
+    env["TMP"]=env["TEMP"]=str(job/"tmp"); (job/"tmp").mkdir()
+    def go(*args): run(args,env,log)
+    ninja=tools["ninja.exe"]; cmake=tools["cmake.exe"]; meson=tools["meson.exe"]
+    def cm(name,source,dest,*extra):
+        d=job/name
+        go(cmake,"-S",source,"-B",d,"-G","Ninja",f"-DCMAKE_C_COMPILER={gcc}",f"-DCMAKE_MAKE_PROGRAM={ninja}",
+           f"-DPKG_CONFIG_EXECUTABLE={pc}",f"-DCMAKE_INSTALL_PREFIX={dest}","-DCMAKE_BUILD_TYPE=Release",*extra)
+        go(cmake,"--build",d,"--parallel",a.jobs);go(cmake,"--install",d)
+    try:
+        reuse={}
+        for n in ("libavcodec","libavformat","libavutil","libplacebo","libbluray","lua52"):
+            v=sp.check_output([pc,"--modversion",n],env=env,text=True).strip()
+            d=Path(sp.check_output([pc,"--variable=pcfiledir",n],env=env,text=True).strip())
+            reuse[n]={"version":v,"pc":str(d/f"{n}.pc"),"sha256":digest(d/f"{n}.pc")}
+        receipt["dependency_metadata"]=reuse
+        native=job/"native.ini"
+        items={"c":gcc,"cpp":gcc.with_name("g++.exe"),"ar":gcc.with_name("gcc-ar.exe"),"strip":gcc.with_name("strip.exe"),"windres":gcc.with_name("windres.exe"),"pkg-config":pc,"python3":Path(sys.executable)}
+        if any("'" in str(v) for v in items.values()): raise ValueError("Apostrophe in native tool path is unsupported")
+        native.write_text("[binaries]\n"+"".join(f"{k} = '{v.as_posix()}'\n" for k,v in items.items()),encoding="utf-8")
+        # libplacebo is a producer of the custom DV ABI, never take an old DLL by name.
+        fresh=prefix/"libplacebo"; lpb=job/"libplacebo"
+        go(meson,"setup",lpb,src/"libplacebo","--native-file",native,"--wrap-mode=nodownload","--buildtype=release",
+           f"--prefix={fresh}","--libdir=lib","--bindir=bin","-Ddefault_library=shared","-Dtests=false","-Ddemos=false",
+           "-Dglslang=disabled","-Dunwind=disabled","-Dvulkan=enabled","-Dd3d11=enabled","-Dopengl=enabled","-Dvk-proc-addr=enabled","-Dgl-proc-addr=enabled",
+           "-Dshaderc=enabled","-Dlcms=enabled","-Ddovi=enabled","-Dlibdovi=enabled","-Dxxhash=enabled")
+        go(ninja,"-C",lpb,"-j",a.jobs,"install")
+        lp=fresh;bins.insert(0,lp/"bin");env["PATH"]=str(lp/"bin")+os.pathsep+env["PATH"]
+        env["PKG_CONFIG_PATH"]=str(lp/"lib/pkgconfig")+os.pathsep+env["PKG_CONFIG_PATH"];env["PKG_CONFIG_LIBDIR"]=env["PKG_CONFIG_PATH"]
+        cm("hdr210",src/"hdr210-gpu",hdr,f"-DPython3_EXECUTABLE={sys.executable}",f"-DLIBPLACEBO_SDK={lp}",
+           "-DHDR210_ENABLE_D3D11=ON","-DHDR210_ENABLE_VULKAN=ON",f"-DHDR210_DXC_EXECUTABLE={regular(deps/'dxc/bin/x64/dxc.exe')}",
+           f"-DHDR210_SPIRV_VAL_EXECUTABLE={regular(up/'bin/spirv-val.exe')}",f"-DHDR210_SPIRV_DIS_EXECUTABLE={regular(up/'bin/spirv-dis.exe')}",
+           f"-DHDR210_VULKAN_INCLUDE_DIR={src/'libplacebo/3rdparty/Vulkan-Headers/include'}","-DBUILD_TESTING=ON")
+        go(tools["ctest.exe"],"--test-dir",job/"hdr210","--output-on-failure","-R","sdk_exports|embedded_assets|validate_spirv")
+        cm("cb1",src/"cb1/adapters/windows-sdr",cb,"-DCB1_D3D11_TESTS=ON")
+        mp=job/"mpv"
+        go(meson,"setup",mp,src/"mpv","--native-file",native,"--wrap-mode=nodownload","--buildtype=release","-Dgpl=true","-Dlibmpv=true","-Dcplayer=true","-Ddefault_library=shared","-Dtests=true","-Dlua=lua52","-Dd3d11=enabled","-Dd3d-hwaccel=enabled","-Dvulkan=enabled","-Dgl=enabled","-Dhdr210=enabled",f"-Dhdr210-sdk={hdr}","-Dcb1-adapter=disabled","-Dcb1-native-stack=enabled","-Dcb1-d3d11-adapter=enabled","-Dmanpage-build=disabled","-Dhtml-build=disabled","-Dpdf-build=disabled")
+        go(ninja,"-C",mp,"-j",a.jobs,"mpv.exe","mpv.com","libmpv-2.dll")
+        stage=job/"stage";stage.mkdir()
+        import collections
+        scan=collections.deque()
+        for name in ("mpv.exe","mpv.com","libmpv-2.dll"):
+            shutil.copy2(mp/name,stage/name); scan.append(stage/name)
+        system=Path(env["SystemRoot"])/"System32"
+        while scan:
+            exe=scan.popleft()
+            trace=sp.check_output([gcc.with_name("objdump.exe"),"-p",exe],text=True,errors="replace")
+            for dll in re.findall(r"^\s*DLL Name: (.+)$",trace,re.M|re.I):
+                dll=dll.strip()
+                if Path(dll).name!=dll:raise ValueError(f"invalid PE import: {dll}")
+                dest=stage/dll
+                if dest.exists():continue
+                candidate=next((p/dll for p in bins if (p/dll).is_file()),None)
+                if candidate: shutil.copy2(candidate,dest);scan.append(dest)
+                elif not (system/dll).exists() and not dll.lower().startswith(("api-ms-win-","ext-ms-win-")):raise ValueError(f"unresolved DLL: {dll}")
+        clean=env.copy();clean["PATH"]=str(system)+os.pathsep+env["SystemRoot"]
+        run([stage/"mpv.com","--no-config","--version"],clean,log,stage)
+        run([stage/"mpv.com","--no-config","--no-terminal","--vo=null","--ao=null","--frames=3","av://lavfi:testsrc2=size=160x90:rate=24"],clean,log,stage)
+        run([sys.executable,"-B",src/"yuplayer/scripts/windows/verify_dv_runtime_abi.py",stage],clean,log,stage)
+        receipt.update(state="passed",tests=["version (isolated PATH)","3-frame synthetic decode/null outputs","actual DV ABI/provider check and mpv_create"],artifacts={str(p.relative_to(job)):digest(p) for p in stage.iterdir()})
+        save(job/"receipt.json",receipt);save(out/"latest.json",{"id":runid})
+        print("Native runtime:",stage/"mpv.com")
+    except BaseException as ex:
+        receipt.update(state="failed",error=str(ex));save(job/"receipt.json",receipt);raise
+def appbuild(root,out,a,heads):
+    """Compile fresh app in isolation using its own CMake pin; do not rebrand an SDK."""
+    src=root/"src/yuplayer"; runid=datetime.datetime.now().strftime("%Y%m%d-%H%M%S")+"-"+uuid.uuid4().hex[:6]
+    job=inside(out,Path("build")/("app-"+runid)); job.mkdir(parents=True)
+    log=job/"build.log"; checkout=job/"src"; env=os.environ.copy()
+    archive=regular(Path(a.sdk_archive).resolve()); lockfile=regular(Path(a.sdk_lock).resolve()) if a.sdk_lock else None
+    archive_sha=digest(archive)
+    if lockfile is None and archive_sha!=(src/"third_party/hdr210_patches/windows-sdk-archive.sha256").read_text().strip():
+        raise ValueError("SDK archive does not match application pin")
+    env.update(FLYNARWHAL_LOCAL_LIBMPV_ARCHIVE=str(archive),PUB_CACHE=str(Path(a.pub_cache).resolve(strict=True)),FLUTTER_SUPPRESS_ANALYTICS="true",DART_SUPPRESS_ANALYTICS="true")
+    env.pop("FLYNARWHAL_LOCAL_LIBMPV_SDK",None);env.pop("FLYNARWHAL_V8_COMPILE_ONLY_LOCK",None)
+    if lockfile:env["FLYNARWHAL_V8_COMPILE_ONLY_LOCK"]=str(lockfile)
+    receipt={"schema":1,"id":runid,"state":"building","sources":heads,"archive_sha256":archive_sha,"compile_only_lock_sha256":digest(lockfile) if lockfile else None,"physical_output_tested":False,"all_components_rebuilt":False}
+    save(job/"receipt.json",receipt)
+    try:
+        run(["git","-c","core.autocrlf=false","clone","--no-hardlinks","--local","--single-branch","--branch","br_dev_dv",src,checkout],env,log)
+        if git(checkout,"rev-parse","HEAD")!=heads["yuplayer"]:raise ValueError("application input changed")
+        flutter=tool("flutter.bat")
+        run([flutter,"pub","get","--offline","--enforce-lockfile"],env,log,checkout)
+        run([flutter,"build","windows","--release","--no-pub"],env,log,checkout)
+        release=checkout/"build/windows/x64/runner/Release";exe=regular(release/"YUPlayer.exe")
+        run([sys.executable,"-B",checkout/"scripts/windows/verify_dv_runtime_abi.py",release],env,log,checkout)
+        receipt.update(state="passed",engine="pinned-reused",run_path=str(exe),artifacts={p.relative_to(job).as_posix():digest(p) for p in release.rglob("*") if p.is_file()})
+        save(job/"receipt.json",receipt);save(out/"app-latest.json",{"id":runid});print("Application (fresh UI, pinned reused engine):",exe)
+    except BaseException as e:
+        receipt.update(state="failed",error=str(e));save(job/"receipt.json",receipt);raise
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root",type=Path,default=next((p for p in F.parents if (p/"init_workspace.py").is_file()),None))
+    sub=parser.add_subparsers(dest="cmd",required=True)
+    for name in ("plan","build","verify","app"):
+        s=sub.add_parser(name);s.add_argument("--profile",choices=["qa"],default="qa")
+        if name=="app":
+            s.add_argument("--sdk-archive",required=True);s.add_argument("--sdk-lock");s.add_argument("--pub-cache",required=True)
+        if name=="build":
+            s.add_argument("--reuse-root",required=True);s.add_argument("--gcc",required=True);s.add_argument("--jobs",type=int,default=4)
+    a=parser.parse_args()
+    if not a.root:parser.error("pass --root <workspace> before the subcommand")
+    root=a.root.resolve(strict=True);out=inside(root,"out/windows-x64/qa")
+    init=bootstrap(root)
+    with init.workspace_lock(root):
+        heads=state(root)
+        issues=init.verify_locks(root)
+        if issues:raise ValueError("; ".join(issues))
+        if a.cmd=="plan":print(json.dumps({"sources":heads,"platform":"windows-x64","native":["libplacebo","hdr210-gpu","cb1","mpv"],"external":["ffmpeg","libbluray"]},indent=2));return
+        if a.cmd=="app":appbuild(root,out,a,heads);return
+        if a.cmd=="build":
+            if not 1<=a.jobs<=64:parser.error("--jobs must be 1..64")
+            build(root,out,a,heads);return
+        tag=json.loads((out/"latest.json").read_text())["id"]
+        if not re.fullmatch(r"\d{8}-\d{6}-[0-9a-f]{6}",tag):raise ValueError("invalid receipt ID")
+        job=inside(out,Path("build")/tag);r=json.loads((job/"receipt.json").read_text())
+        if r["state"]!="passed" or heads!=r["sources"] or not r["artifacts"]:raise ValueError("verification baseline changed")
+        if {f.relative_to(job).as_posix() for f in (job/"stage").iterdir()}!={Path(n).as_posix() for n in r["artifacts"]}:raise ValueError("stage inventory differs")
+        for name,sha in r["artifacts"].items():
+            if digest(inside(job,name))!=sha:raise ValueError(f"artifact differs: {name}")
+        print("Verified native QA runtime:",job/"stage/mpv.com")
+
