@@ -386,12 +386,14 @@ def main():
     import windows_tasks as tasks
     sub=parser.add_subparsers(dest="cmd",required=True)
     tasks.add_parser(sub)
-    for name in ("plan","build","verify","app","verify-app","deps-import","deps-verify"):
+    for name in ("plan","build","verify","app","verify-app","helpers","deps-import","deps-verify"):
         s=sub.add_parser(name);s.add_argument("--profile",choices=["qa","full"],default="qa")
         if not name.startswith("deps-"):s.add_argument("--task")
         if name in ("deps-import","deps-verify"):
             s.add_argument("--deps-root",type=Path)
             if name=="deps-import":s.add_argument("--from-deps",type=Path,required=True)
+        if name=="helpers":
+            s.add_argument("--nvapi-sdk",type=Path,required=True);s.add_argument("--fel-fixture",type=Path)
         if name=="app":
             s.add_argument("--native",action="store_true",help="compile and link against the current verified native job SDK (default without an archive)");s.add_argument("--sdk-archive");s.add_argument("--sdk-lock");s.add_argument("--pub-cache",required=True)
         if name=="build":
@@ -415,6 +417,11 @@ def main():
         if F.parent!=paths["mpv-winbuild"]:raise ValueError("use the build.py in this task's selected mpv-winbuild worktree")
         attest_selected(paths,heads)
         if a.cmd=="plan":print(json.dumps({"sources":heads,"platform":"windows-x64","native":["libplacebo","libbluray+libudfread","ffmpeg","hdr210-gpu","cb1","mpv","QA SDK"],"external":["provisioned toolchain and external codec libraries"],"source_paths":{k:str(v) for k,v in paths.items()}},indent=2));return
+        if a.cmd=="helpers":
+            from windows_p3_helpers import execute
+            native=verified(out,heads)
+            spot=inside(out,Path("helpers")/(native.name+"-"+uuid.uuid4().hex[:12]))
+            execute(native,paths,a.nvapi_sdk,spot,a.fel_fixture);attest_selected(paths,heads); print("Offscreen-only same-job helper receipt:",spot/"receipt.json"); return
         if a.cmd=="verify-app":verify_app(out,heads);return
         if a.cmd=="app":appbuild(root,out,a,heads,paths);return
         if a.cmd=="build":
