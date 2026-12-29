@@ -69,6 +69,22 @@ class Lifecycle(unittest.TestCase):
         self.create();mf=self.root/'worktrees/task-test/workspace.json';data=json.loads(mf.read_text())
         data['overrides']['yuplayer']='../outside';mf.write_text(json.dumps(data))
         with self.assertRaises(ValueError):w.select(self.root,self.heads,'task-test')
+    def test_nested_checkout_and_preservation(self):
+        base=self.root/'src/libbluray'; nested=base/'contrib/libudfread';nested.mkdir(parents=True)
+        w._git(nested,'init','-q','-b','main')
+        w._git(nested,'config','user.name','Synthetic QA')
+        w._git(nested,'config','user.email','qa@example.invalid')
+        (nested/'nested.txt').write_text('pinned',encoding='utf-8')
+        w._git(nested,'add','nested.txt');w._git(nested,'commit','-qm','nested fixture')
+        (base/'.gitmodules').write_text('[submodule "contrib/libudfread"]\n\tpath = contrib/libudfread\n\turl = ./unused\n',encoding='utf-8')
+        w._git(base,'add','.gitmodules','contrib/libudfread');w._git(base,'commit','-qm','pin nested source')
+        self.heads['libbluray']=w.git(base,'rev-parse','HEAD');self.args.repos='libbluray'
+        w.create(self.root,self.args,self.heads)
+        paths,_,_=w.select(self.root,self.heads,'task-test')
+        copy=paths['libbluray']/'contrib/libudfread'
+        self.assertEqual(w.git(copy,'rev-parse','HEAD'),w.git(nested,'rev-parse','HEAD'))
+        with self.assertRaises(ValueError):w.remove(self.root,self.args,self.heads)
+        self.assertTrue(copy.exists())
     def test_adopt_existing_worktree(self):
         base=self.root/'src/yuplayer';dst=self.root/'worktrees/legacy-ui'
         dst.parent.mkdir();w._git(base,'worktree','add','-b','build/task-test',dst)
