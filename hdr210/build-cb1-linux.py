@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Unified Linux x86_64 CB1/native/HDR210 builder (qa / full), standalone stager, and publish gate."""
+"""Unified Linux x86_64 CB1/native/HDR210 builder (qa / full), standalone stager, P4 cache/budget, and publish gate."""
 import argparse
 import hashlib
 import importlib.util
@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 sys.dont_write_bytecode = True
 
@@ -39,6 +40,19 @@ def run(*argv, env=None, cwd=None):
     return native.run(argv, env=env, cwd=cwd)
 
 
+def run_capture(*argv, env=None, cwd=None):
+    proc = subprocess.run(
+        [str(a) for a in argv], env=env, cwd=cwd, text=True,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    )
+    if proc.stdout:
+        sys.stdout.write(proc.stdout)
+        sys.stdout.flush()
+    if proc.returncode != 0:
+        raise subprocess.CalledProcessError(proc.returncode, [str(a) for a in argv], output=proc.stdout)
+    return proc.stdout
+
+
 def prepend_env_paths(env, key, paths):
     existing = [p for p in env.get(key, "").split(os.pathsep) if p]
     ordered = []
@@ -61,6 +75,124 @@ def clean_loader_env(base_env=None):
         env.pop(key, None)
     env["LC_ALL"] = "C"
     return env
+
+
+def host_memory_gib() -> float:
+    try:
+        for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+            if line.startswith("MemTotal:"):
+                kb = int(line.split()[1])
+                return kb / (1024.0 * 1024.0)
+    except OSError:
+        pass
+    return 8.0
+
+
+def resolve_global_jobs(requested: int | None) -> tuple[int, int, float]:
+    cpus = os.cpu_count() or 2
+    mem_gib = host_memory_gib()
+    mem_cap = max(1, int(mem_gib // 3))
+    auto_jobs = max(1, min(cpus, mem_cap))
+    if requested is None or requested <= 0:
+        return auto_jobs, cpus, mem_gib
+    if requested > cpus * 2:
+        raise ValueError(f"--jobs {requested} exceeds safe host cap for {cpus} CPUs")
+    return requested, cpus, mem_gib
+
+
+def sha256_file(path: Path) -> str:
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def fingerprint_paths(paths: list[Path], base: Path | None = None) -> str:
+    h = hashlib.sha256()
+    for p in sorted(paths):
+        if not p.is_file():
+            continue
+        rel = p.relative_to(base).as_posix() if base and p.is_relative_to(base) else str(p)
+        h.update(rel.encode("utf-8"))
+        h.update(b"\0")
+        h.update(sha256_file(p).encode("ascii"))
+        h.update(b"\n")
+    return h.hexdigest()
+
+
+def fingerprint_dir(directory: Path, *, patterns=("*",)) -> str:
+    if not directory.is_dir():
+        return "missing"
+    files = set()
+    for pat in patterns:
+        for p in directory.rglob(pat):
+            if p.is_file() and not p.is_symlink():
+                files.add(p)
+    return fingerprint_paths(sorted(files), base=directory)
+
+
+def git_source_fingerprint(repo: Path, submodules: dict | None = None) -> dict:
+    head = native.out("git", "-C", repo, "rev-parse", "HEAD")
+    tree = native.out("git", "-C", repo, "rev-parse", "HEAD^{tree}")
+    diff_bytes = subprocess.check_output(["git", "-C", str(repo), "diff", "HEAD"])
+    info = {
+        "head": head,
+        "tree": tree,
+        "diff_sha256": hashlib.sha256(diff_bytes).hexdigest(),
+    }
+    if submodules:
+        info["submodules"] = {
+            sub: native.out("git", "-C", repo / sub, "rev-parse", "HEAD")
+            for sub in sorted(submodules)
+        }
+    return info
+
+
+def tool_fingerprint(binary: str | Path | None) -> str:
+    if not binary:
+        return "none"
+    p = Path(binary)
+    if not p.is_absolute():
+        found = shutil.which(str(binary))
+        if not found:
+            return f"missing:{binary}"
+        p = Path(found)
+    resolved = p.resolve()
+    if resolved.is_file():
+        return f"{resolved}:{sha256_file(resolved)}"
+    return f"missing:{binary}"
+
+
+def compute_key(payload: dict) -> str:
+    blob = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(blob).hexdigest()
+
+
+def read_key(path: Path) -> str | None:
+    return path.read_text(encoding="utf-8").strip() if path.is_file() else None
+
+
+def write_key(path: Path, key: str):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(key + "\n", encoding="utf-8")
+
+
+def configure_ccache(root: Path, mode: str, env: dict) -> tuple[Path | None, str]:
+    cache_dir = root / "out/linux-x64/.cache/ccache"
+    ccache_bin = first_existing(
+        root / "deps/toolchains/host-tools/bin/ccache",
+        shutil.which("ccache"),
+    )
+    if mode == "off":
+        return None, "disabled"
+    if not ccache_bin:
+        if mode == "on":
+            raise RuntimeError("--ccache=on requested, but ccache was not found on PATH or deps/toolchains/host-tools/bin")
+        return None, "unavailable"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    env["CCACHE_DIR"] = str(cache_dir)
+    env["CCACHE_COMPILERCHECK"] = "content"
+    env["CCACHE_SLOPPINESS"] = "none"
+    env["CCACHE_COMPRESS"] = "1"
+    return ccache_bin, f"enabled ({ccache_bin})"
 
 
 def check_source(root, lock):
@@ -120,7 +252,9 @@ def configure_engine_env(root, out_dir, ff, lp, core, hdr, rpath_link):
     return env
 
 
-def build_ffmpeg(src_ff, build_dir, prefix, vk_headers, ff_options, jobs, env, sysroot=None):
+def build_ffmpeg(src_ff, build_dir, prefix, vk_headers, ff_options, jobs, env, *,
+                 sysroot=None, ccache_bin=None, reconfigure=False):
+    t0 = time.monotonic()
     build_dir.mkdir(parents=True, exist_ok=True)
     extra_cflags = [f"-I{vk_headers}"]
     extra_ldflags = []
@@ -131,16 +265,86 @@ def build_ffmpeg(src_ff, build_dir, prefix, vk_headers, ff_options, jobs, env, s
             extra_cflags.append(f"-I{inc}")
         if lib.is_dir():
             extra_ldflags.append(f"-L{lib}")
-    args = [src_ff / "configure", f"--prefix={prefix}", *ff_options,
-            f"--extra-cflags={' '.join(extra_cflags)}"]
-    if extra_ldflags:
-        args.append(f"--extra-ldflags={' '.join(extra_ldflags)}")
-    run(*args, cwd=build_dir, env=env)
+
+    cfg_key = compute_key({
+        "stage": "ffmpeg",
+        "source": git_source_fingerprint(src_ff),
+        "prefix": str(prefix),
+        "options": ff_options,
+        "extra_cflags": extra_cflags,
+        "extra_ldflags": extra_ldflags,
+        "vk_headers": fingerprint_dir(vk_headers, patterns=("*.h",)),
+        "cc": tool_fingerprint("gcc"),
+        "nasm": tool_fingerprint(shutil.which("nasm", path=env["PATH"])),
+        "ccache": tool_fingerprint(ccache_bin),
+        "git_abbrev": env.get("GIT_CONFIG_VALUE_0", ""),
+    })
+    key_file = build_dir / ".yu-configure.key"
+    install_key_file = prefix / ".yu-install.key"
+
+    need_configure = reconfigure or not (build_dir / "ffbuild/config.mak").is_file() or read_key(key_file) != cfg_key
+    if need_configure:
+        args = [src_ff / "configure", f"--prefix={prefix}", *ff_options,
+                f"--extra-cflags={' '.join(extra_cflags)}"]
+        if extra_ldflags:
+            args.append(f"--extra-ldflags={' '.join(extra_ldflags)}")
+        if ccache_bin:
+            args.extend([f"--cc={ccache_bin} gcc", f"--cxx={ccache_bin} g++"])
+        run(*args, cwd=build_dir, env=env)
+        write_key(key_file, cfg_key)
+        install_key_file.unlink(missing_ok=True)
+    else:
+        print(f"[p4-skip] ffmpeg configure unchanged (key={cfg_key[:12]})")
+
+    if not need_configure and read_key(install_key_file) == cfg_key and (prefix / "bin/ffprobe").is_file():
+        probe = subprocess.run(["make", "-q", "all"], cwd=build_dir, env=env)
+        if probe.returncode == 0:
+            print(f"[p4-skip] ffmpeg build/install up-to-date ({time.monotonic() - t0:.2f}s)")
+            return
+
     run("make", f"-j{jobs}", cwd=build_dir, env=env)
     run("make", "install", cwd=build_dir, env=env)
+    write_key(install_key_file, cfg_key)
+    print(f"[timing] ffmpeg stage completed in {time.monotonic() - t0:.2f}s")
 
 
-def build_libplacebo(src_lp, build_dir, prefix, vk_headers, vulkan_sdk, compiler_sdk, jobs, env):
+def meson_incremental(source, build_dir, prefix, opts, env, jobs, *,
+                      cfg_key: str, ccache_bin=None, reconfigure=False, clearcache=False):
+    t0 = time.monotonic()
+    m_env = env.copy()
+    if ccache_bin:
+        m_env["CC"] = f"{ccache_bin} gcc"
+        m_env["CXX"] = f"{ccache_bin} g++"
+    key_file = build_dir / ".yu-configure.key"
+    install_key_file = prefix / ".yu-install.key"
+    has_coredata = (build_dir / "meson-private/coredata.dat").is_file()
+    need_setup = reconfigure or not has_coredata or read_key(key_file) != cfg_key
+
+    if need_setup:
+        args = ["meson", "setup", build_dir, source, "--prefix", prefix, "--libdir", "lib",
+                "--buildtype=release", "--wrap-mode=nodownload", *opts]
+        if has_coredata:
+            args.insert(2, "--reconfigure")
+            if clearcache:
+                args.insert(3, "--clearcache")
+        run(*args, env=m_env)
+        write_key(key_file, cfg_key)
+        install_key_file.unlink(missing_ok=True)
+    else:
+        print(f"[p4-skip] {build_dir.name} meson setup unchanged (key={cfg_key[:12]})")
+
+    ninja_out = run_capture("ninja", "-C", build_dir, f"-j{jobs}", env=m_env)
+    no_work = "ninja: no work to do." in ninja_out
+    if no_work and not need_setup and read_key(install_key_file) == cfg_key:
+        print(f"[p4-skip] {build_dir.name} build/install up-to-date ({time.monotonic() - t0:.2f}s)")
+        return
+    run("meson", "install", "-C", build_dir, "--no-rebuild", env=m_env)
+    write_key(install_key_file, cfg_key)
+    print(f"[timing] {build_dir.name} stage completed in {time.monotonic() - t0:.2f}s")
+
+
+def build_libplacebo(src_lp, build_dir, prefix, vk_headers, vulkan_sdk, compiler_sdk, submodules, jobs, env, *,
+                     ccache_bin=None, reconfigure=False):
     lp_env = env.copy()
     opts = [
         "-Dvulkan=enabled", "-Dvk-proc-addr=enabled", "-Dopengl=enabled",
@@ -160,26 +364,99 @@ def build_libplacebo(src_lp, build_dir, prefix, vk_headers, vulkan_sdk, compiler
             str(x) for x in (libdir, lp_env.get("LIBRARY_PATH")) if x)
         opts.extend([f"-Dc_link_args={lib}", f"-Dcpp_link_args={lib}"])
     opts.extend([f"-Dc_args={cflags}", f"-Dcpp_args={cflags}"])
-    native.meson_build(src_lp, build_dir, prefix, opts, lp_env, jobs, clearcache=True)
+    cfg_key = compute_key({
+        "stage": "libplacebo",
+        "source": git_source_fingerprint(src_lp, submodules=submodules),
+        "prefix": str(prefix),
+        "opts": opts,
+        "vulkan_sdk": str(vulkan_sdk) if vulkan_sdk else "",
+        "compiler_sdk": str(compiler_sdk) if compiler_sdk else "",
+        "cc": tool_fingerprint("gcc"),
+        "cxx": tool_fingerprint("g++"),
+        "ccache": tool_fingerprint(ccache_bin),
+    })
+    meson_incremental(
+        src_lp, build_dir, prefix, opts, lp_env, jobs,
+        cfg_key=cfg_key, ccache_bin=ccache_bin, reconfigure=reconfigure, clearcache=True,
+    )
 
 
-def build_cb1_core(src_cb1, build_dir, prefix, ff, lp, stock_ff_inc, jobs, run_core_tests, env):
-    run("cmake", "-S", src_cb1, "-B", build_dir, "-G", "Ninja",
+def build_cb1_core(src_cb1, build_dir, prefix, ff, lp, stock_ff_inc, jobs, run_core_tests, env, *,
+                   ccache_bin=None, reconfigure=False):
+    t0 = time.monotonic()
+    cmake_args = [
+        "cmake", "-S", src_cb1, "-B", build_dir, "-G", "Ninja",
         "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_INSTALL_PREFIX={prefix}", "-DCMAKE_INSTALL_LIBDIR=lib",
         f"-DCMAKE_PREFIX_PATH={ff};{lp}",
         "-DCB1_INSTALL_SDK=ON", "-DCB1_BUILD_TESTS=ON", "-DCB1_PORT_TESTS=ON",
         f"-DCB1_PORT_STOCK_INCLUDE={stock_ff_inc.resolve(strict=True)}",
-        "-DCB1_ENABLE_HDR10_AI=OFF", env=env)
-    run("cmake", "--build", build_dir, "--parallel", jobs, env=env)
-    run("ctest", "--test-dir", build_dir, "--output-on-failure",
-        "-R", "cb1_sdk_host_contract|trim_contract|ffmpeg_port_abi|ffmpeg_port_stock_header_rejected", env=env)
-    if run_core_tests:
-        run("ctest", "--test-dir", build_dir, "--output-on-failure", env=env)
-    run("cmake", "--install", build_dir, env=env)
+        "-DCB1_ENABLE_HDR10_AI=OFF",
+    ]
+    if ccache_bin:
+        cmake_args.append(f"-DCMAKE_C_COMPILER_LAUNCHER={ccache_bin}")
+    cfg_key = compute_key({
+        "stage": "cb1",
+        "source": git_source_fingerprint(src_cb1),
+        "cmake_args": [str(x) for x in cmake_args],
+        "ffmpeg_lib": fingerprint_dir(ff / "lib", patterns=("*.so*",)),
+        "ffmpeg_dovi_h": sha256_file(ff / "include/libavutil/dovi_meta.h"),
+        "placebo_lib": fingerprint_dir(lp / "lib", patterns=("*.so*",)),
+        "placebo_hdr": fingerprint_dir(lp / "include/libplacebo", patterns=("*.h",)),
+        "stock_ff_dovi_h": sha256_file(stock_ff_inc / "libavutil/dovi_meta.h"),
+        "cc": tool_fingerprint("gcc"),
+        "ccache": tool_fingerprint(ccache_bin),
+    })
+    key_file = build_dir / ".yu-configure.key"
+    install_key_file = prefix / ".yu-install.key"
+    need_cfg = reconfigure or not (build_dir / "CMakeCache.txt").is_file() or read_key(key_file) != cfg_key
+    if need_cfg:
+        run(*cmake_args, env=env)
+        write_key(key_file, cfg_key)
+        install_key_file.unlink(missing_ok=True)
+    else:
+        print(f"[p4-skip] cb1 cmake configure unchanged (key={cfg_key[:12]})")
+
+    out = run_capture("cmake", "--build", build_dir, "--parallel", jobs, env=env)
+    no_work = "ninja: no work to do." in out
+    if not (no_work and not need_cfg and read_key(install_key_file) == cfg_key and not run_core_tests):
+        run("ctest", "--test-dir", build_dir, "--output-on-failure",
+            "-R", "cb1_sdk_host_contract|trim_contract|ffmpeg_port_abi|ffmpeg_port_stock_header_rejected", env=env)
+        if run_core_tests:
+            run("ctest", "--test-dir", build_dir, "--output-on-failure", env=env)
+        run("cmake", "--install", build_dir, env=env)
+        write_key(install_key_file, cfg_key)
+        print(f"[timing] cb1 stage completed in {time.monotonic() - t0:.2f}s")
+    else:
+        print(f"[p4-skip] cb1 build/install up-to-date ({time.monotonic() - t0:.2f}s)")
 
 
-def build_hdr210(hdr_src, build_dir, prefix, lp, vk_headers, dxc, spirv_val, spirv_dis, jobs, env):
-    run("cmake", "-S", hdr_src.resolve(strict=True), "-B", build_dir, "-G", "Ninja",
+def compute_hdr210_spirv_key(hdr_src: Path, dxc: Path, spirv_val: Path, spirv_dis: Path,
+                             vk_p3=True, vk_p4=True, spirv_opt="") -> str:
+    """Strict SPIR-V cache key covering assets.def, all shaders & .hlsli includes, compiler scripts, tools, and flags."""
+    return compute_key({
+        "schema": 1,
+        "assets_def": sha256_file(hdr_src / "src/gpu/assets.def"),
+        "shaders_and_includes": fingerprint_dir(hdr_src / "shaders"),
+        "shader_tools": fingerprint_dir(hdr_src / "tools", patterns=("*.py",)),
+        "dxc": tool_fingerprint(dxc),
+        "spirv_val": tool_fingerprint(spirv_val),
+        "spirv_dis": tool_fingerprint(spirv_dis),
+        "vk_p3": vk_p3,
+        "vk_p4": vk_p4,
+        "spirv_opt": spirv_opt,
+        "python_mm": f"{sys.version_info.major}.{sys.version_info.minor}",
+    })
+
+
+def build_hdr210(root, hdr_src, build_dir, prefix, lp, vk_headers, dxc, spirv_val, spirv_dis, jobs, env, *,
+                 ccache_bin=None, shader_cache=True, reconfigure=False):
+    t0 = time.monotonic()
+    hdr_src = hdr_src.resolve(strict=True)
+    spirv_key = compute_hdr210_spirv_key(hdr_src, dxc, spirv_val, spirv_dis, vk_p3=True, vk_p4=True, spirv_opt="")
+    spirv_cache_dir = root / "out/linux-x64/.cache/hdr210-spirv" / spirv_key
+
+    cmake_args = [
+        "cmake", "-S", hdr_src, "-B", build_dir, "-G", "Ninja",
         "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_INSTALL_PREFIX={prefix}",
         "-DHDR210_ENABLE_D3D11=OFF", "-DHDR210_ENABLE_VULKAN=ON",
         "-DHDR210_VK_P3=ON", "-DHDR210_VK_P4=ON",
@@ -187,13 +464,89 @@ def build_hdr210(hdr_src, build_dir, prefix, lp, vk_headers, dxc, spirv_val, spi
         f"-DHDR210_VULKAN_INCLUDE_DIR={vk_headers.resolve(strict=True)}",
         f"-DHDR210_DXC_EXECUTABLE={dxc.resolve(strict=True)}",
         f"-DHDR210_SPIRV_VAL_EXECUTABLE={spirv_val.resolve(strict=True)}",
-        f"-DHDR210_SPIRV_DIS_EXECUTABLE={spirv_dis.resolve(strict=True)}", env=env)
-    run("cmake", "--build", build_dir, "--parallel", jobs, env=env)
-    run("ctest", "--test-dir", build_dir, "--output-on-failure", env=env)
-    run("cmake", "--install", build_dir, env=env)
+        f"-DHDR210_SPIRV_DIS_EXECUTABLE={spirv_dis.resolve(strict=True)}",
+    ]
+    if ccache_bin:
+        cmake_args.append(f"-DCMAKE_C_COMPILER_LAUNCHER={ccache_bin}")
+
+    cfg_key = compute_key({
+        "stage": "hdr210",
+        "source": git_source_fingerprint(hdr_src),
+        "cmake_args": [str(x) for x in cmake_args],
+        "spirv_key": spirv_key,
+        "placebo_lib": fingerprint_dir(lp / "lib", patterns=("*.so*",)),
+        "placebo_hdr": fingerprint_dir(lp / "include/libplacebo", patterns=("*.h",)),
+        "vk_headers": fingerprint_dir(vk_headers, patterns=("*.h",)),
+        "cc": tool_fingerprint("gcc"),
+        "ccache": tool_fingerprint(ccache_bin),
+    })
+    key_file = build_dir / ".yu-configure.key"
+    install_key_file = prefix / ".yu-install.key"
+    need_cfg = reconfigure or not (build_dir / "CMakeCache.txt").is_file() or read_key(key_file) != cfg_key
+
+    if need_cfg:
+        run(*cmake_args, env=env)
+        write_key(key_file, cfg_key)
+        install_key_file.unlink(missing_ok=True)
+    else:
+        print(f"[p4-skip] hdr210 cmake configure unchanged (key={cfg_key[:12]})")
+
+    # Restore cached SPIR-V artifacts when exact key hits and generated-spirv is absent/stale.
+    gen_spirv = build_dir / "generated-spirv"
+    gen_key_file = gen_spirv / ".yu-spirv.key"
+    if shader_cache and spirv_cache_dir.is_dir() and read_key(gen_key_file) != spirv_key:
+        if (spirv_cache_dir / "spirv_manifest.json").is_file():
+            if gen_spirv.exists():
+                shutil.rmtree(gen_spirv)
+            shutil.copytree(spirv_cache_dir, gen_spirv)
+            # Touch restored outputs slightly newer than CMake-generated opt config so Ninja skips DXC.
+            now = time.time() + 1.0
+            for f in gen_spirv.rglob("*"):
+                if f.is_file():
+                    os.utime(f, (now, now))
+            write_key(gen_key_file, spirv_key)
+            print(f"[p4-cache] HDR210 SPIR-V cache HIT (key={spirv_key[:12]})")
+
+    out = run_capture("cmake", "--build", build_dir, "--parallel", jobs, env=env)
+    no_work = "ninja: no work to do." in out
+
+    # Populate SPIR-V cache atomically on miss after successful build + validate_spirv CTest.
+    if not (no_work and not need_cfg and read_key(install_key_file) == cfg_key):
+        run("ctest", "--test-dir", build_dir, "--output-on-failure", env=env)
+        if shader_cache and (gen_spirv / "spirv_manifest.json").is_file() and not spirv_cache_dir.is_dir():
+            spirv_cache_dir.parent.mkdir(parents=True, exist_ok=True)
+            tmp_cache = Path(tempfile.mkdtemp(prefix="spirv-save.", dir=spirv_cache_dir.parent))
+            try:
+                dst = tmp_cache / "payload"
+                shutil.copytree(gen_spirv, dst, ignore=shutil.ignore_patterns(".yu-spirv.key"))
+                try:
+                    dst.rename(spirv_cache_dir)
+                except OSError:
+                    pass
+            finally:
+                shutil.rmtree(tmp_cache, ignore_errors=True)
+            write_key(gen_key_file, spirv_key)
+            print(f"[p4-cache] HDR210 SPIR-V cached (key={spirv_key[:12]})")
+        run("cmake", "--install", build_dir, env=env)
+        write_key(install_key_file, cfg_key)
+        print(f"[timing] hdr210 stage completed in {time.monotonic() - t0:.2f}s")
+    else:
+        # Ensure cache is populated even if built prior to P4.
+        if shader_cache and (gen_spirv / "spirv_manifest.json").is_file() and not spirv_cache_dir.is_dir():
+            spirv_cache_dir.parent.mkdir(parents=True, exist_ok=True)
+            tmp_cache = Path(tempfile.mkdtemp(prefix="spirv-save.", dir=spirv_cache_dir.parent))
+            try:
+                dst = tmp_cache / "payload"
+                shutil.copytree(gen_spirv, dst, ignore=shutil.ignore_patterns(".yu-spirv.key"))
+                dst.rename(spirv_cache_dir)
+            finally:
+                shutil.rmtree(tmp_cache, ignore_errors=True)
+            print(f"[p4-cache] HDR210 SPIR-V cached from existing build (key={spirv_key[:12]})")
+        print(f"[p4-skip] hdr210 build/install up-to-date ({time.monotonic() - t0:.2f}s)")
 
 
-def build_mpv_variant(src_mpv, build_dir, prefix, hdr, rpath_link, embedded, jobs, env, integration, ff_bin=None, clearcache=False):
+def build_mpv_variant(src_mpv, build_dir, prefix, ff, lp, core, hdr, rpath_link, embedded, jobs, env, integration, *,
+                      ff_bin=None, ccache_bin=None, reconfigure=False, clearcache=False):
     civet = src_mpv / "subprojects/cinema-civetweb"
     native.verify_git(civet, integration["civetweb"])
     if (civet / "meson.build").read_bytes() != (src_mpv / "subprojects/packagefiles/cinema-civetweb/meson.build").read_bytes():
@@ -217,7 +570,23 @@ def build_mpv_variant(src_mpv, build_dir, prefix, hdr, rpath_link, embedded, job
     ]
     if rpath_link:
         opts.append(f"-Dc_link_args=-Wl,-rpath-link,{rpath_link.resolve(strict=True)}")
-    native.meson_build(src_mpv, build_dir, prefix, opts, mpv_env, jobs, clearcache=clearcache)
+
+    cfg_key = compute_key({
+        "stage": "mpv-embedded" if embedded else "mpv-native",
+        "source": git_source_fingerprint(src_mpv, submodules={"subprojects/cinema-civetweb": integration["civetweb"]}),
+        "prefix": str(prefix),
+        "opts": opts,
+        "ffmpeg_lib": fingerprint_dir(ff / "lib", patterns=("*.so*",)),
+        "placebo_lib": fingerprint_dir(lp / "lib", patterns=("*.so*",)),
+        "cb1_lib": fingerprint_dir(core / "lib", patterns=("*.a", "*.pc")),
+        "hdr210_lib": fingerprint_dir(hdr / "lib", patterns=("*.so*",)),
+        "cc": tool_fingerprint("gcc"),
+        "ccache": tool_fingerprint(ccache_bin),
+    })
+    meson_incremental(
+        src_mpv, build_dir, prefix, opts, mpv_env, jobs,
+        cfg_key=cfg_key, ccache_bin=ccache_bin, reconfigure=reconfigure, clearcache=clearcache,
+    )
 
 
 def atomic_swap_dir(src_new: Path, target: Path):
@@ -233,6 +602,7 @@ def atomic_swap_dir(src_new: Path, target: Path):
 
 
 def stage_sdk(root, out_dir, app_dir, patchelf, profile, env):
+    t0 = time.monotonic()
     sdk_script = (app_dir / "scripts/linux/cb1_sdk.py").resolve(strict=True)
     stage_root = out_dir / "stage"
     stage_root.mkdir(parents=True, exist_ok=True)
@@ -246,14 +616,14 @@ def stage_sdk(root, out_dir, app_dir, patchelf, profile, env):
     except Exception:
         shutil.rmtree(tmp_stage, ignore_errors=True)
         raise
-    # Swap embedded and native independently so stage/standalone is preserved.
     for slot in ("embedded", "native"):
         atomic_swap_dir(tmp_stage / slot, stage_root / slot)
     shutil.rmtree(tmp_stage, ignore_errors=True)
-    print(f"Staged and verified {profile.upper()} embedded/native SDKs at {stage_root}")
+    print(f"Staged and verified {profile.upper()} embedded/native SDKs at {stage_root} ({time.monotonic() - t0:.2f}s)")
 
 
 def stage_standalone(root, out_dir, patchelf, profile, env):
+    t0 = time.monotonic()
     standalone_script = (HERE / "linux_cb1_standalone.py").resolve(strict=True)
     stage_root = out_dir / "stage"
     stage_root.mkdir(parents=True, exist_ok=True)
@@ -272,7 +642,7 @@ def stage_standalone(root, out_dir, patchelf, profile, env):
         raise
     atomic_swap_dir(tmp_dest, stage_root / "standalone")
     shutil.rmtree(tmp_parent, ignore_errors=True)
-    print(f"Staged and verified {profile.upper()} standalone portable mpv at {stage_root / 'standalone'}")
+    print(f"Staged and verified {profile.upper()} standalone portable mpv at {stage_root / 'standalone'} ({time.monotonic() - t0:.2f}s)")
 
 
 def _switch_flutter_build_cache(root: Path, app_dir: Path, profile: str):
@@ -295,7 +665,6 @@ def _switch_flutter_build_cache(root: Path, app_dir: Path, profile: str):
             target_cache.rename(live_build)
         else:
             live_build.mkdir(parents=True, exist_ok=True)
-    # Pre-seed offline media_kit mimalloc archive so fresh isolated profile caches build offline.
     mimalloc_src = root / "deps/offline-archives/mimalloc-2.1.2.tar.gz"
     if mimalloc_src.is_file():
         mimalloc_dst = live_build / "linux/x64/release/mimalloc-2.1.2.tar.gz"
@@ -306,6 +675,7 @@ def _switch_flutter_build_cache(root: Path, app_dir: Path, profile: str):
 
 
 def build_app(root, out_dir, src_mpv, app_dir, pub_cache, profile, lock_path, jobs):
+    t0 = time.monotonic()
     app_dir = app_dir.resolve(strict=True)
     contract_script = (app_dir / "scripts/linux/cb1_contract.py").resolve(strict=True)
     sdk_script = (app_dir / "scripts/linux/cb1_sdk.py").resolve(strict=True)
@@ -377,7 +747,6 @@ def build_app(root, out_dir, src_mpv, app_dir, pub_cache, profile, lock_path, jo
     run("python3", "-B", sdk_script, "verify", bundle, "installed", "--profile", profile, env=clean)
     run("python3", "-B", sdk_script, "verify", bundle / "data/hdr210-vulkan", "native", "--profile", profile, env=clean)
 
-    # Mirror verified bundle to out/linux-x64/<profile>/app/ so qa and full runnable dirs coexist cleanly.
     tmp_app = Path(tempfile.mkdtemp(prefix="app-new.", dir=out_dir))
     app_copy = tmp_app / "app"
     shutil.copytree(bundle, app_copy, symlinks=True)
@@ -389,7 +758,7 @@ def build_app(root, out_dir, src_mpv, app_dir, pub_cache, profile, lock_path, jo
         raise
     atomic_swap_dir(app_copy, out_dir / "app")
     shutil.rmtree(tmp_app, ignore_errors=True)
-    print(f"Built and verified YU Player ({profile.upper()}) at {out_dir / 'app/fly_narwhal'}")
+    print(f"Built and verified YU Player ({profile.upper()}) at {out_dir / 'app/fly_narwhal'} ({time.monotonic() - t0:.2f}s)")
 
 
 def publish_artifacts(root, out_dir, app_dir, profile, lock_path, lock, targets, hdr210_src=None, allow_dirty=False):
@@ -468,8 +837,15 @@ def main():
         required=True,
         help="build stage or 'all' for full sequential Linux pipeline",
     )
-    p.add_argument("--jobs", type=int, default=2, help="global compilation concurrency budget (default: 2)")
+    p.add_argument("--jobs", type=int, default=0,
+                   help="global compilation concurrency budget (0 = auto from host CPU & RAM)")
     p.add_argument("--profile", choices=("qa", "full"), default="qa")
+    p.add_argument("--ccache", choices=("auto", "on", "off"), default="auto",
+                   help="C/C++ ccache mode (content-checked, default: auto)")
+    p.add_argument("--no-shader-cache", action="store_true",
+                   help="disable HDR210 SPIR-V content-addressed cache")
+    p.add_argument("--reconfigure", action="store_true",
+                   help="force reconfigure of FFmpeg/Meson/CMake even when configure keys match")
     p.add_argument("--vulkan-sdk", type=Path)
     p.add_argument("--compiler-sdk", type=Path, help="optional SDK with usr/include and usr/lib/x86_64-linux-gnu")
     p.add_argument("--hdr210-src", type=Path, help="caller-supplied external authorized HDR210 CMake source tree")
@@ -490,8 +866,11 @@ def main():
                    help="bypass git clean check during publish dry-run (never for formal releases)")
     p.add_argument("--run-core-tests", action="store_true", help="run complete CB1 test suite")
     a = p.parse_args()
-    if a.jobs < 1:
-        p.error("jobs must be positive")
+    if a.jobs < 0:
+        p.error("jobs must be >= 0 (0 = auto)")
+
+    t_total = time.monotonic()
+    jobs, cpus, mem_gib = resolve_global_jobs(a.jobs if a.jobs > 0 else None)
 
     root = a.root.resolve(strict=True)
     lock_path, lock, ff_options = load_profile_lock(a.profile)
@@ -531,6 +910,10 @@ def main():
 
     vk_headers = src["libplacebo"] / "3rdparty/Vulkan-Headers/include"
     env = configure_engine_env(root, out_dir, ff, lp, core, hdr if hdr.exists() else None, rpath_link)
+    ccache_bin, ccache_status = configure_ccache(root, a.ccache, env)
+    shader_cache = not a.no_shader_cache
+    print(f"[budget] profile={a.profile} host={cpus}CPU/{mem_gib:.1f}GiB global_jobs={jobs} "
+          f"ccache={ccache_status} spirv_cache={'on' if shader_cache else 'off'}")
 
     publish_targets = [t.strip() for t in a.publish_targets.split(",") if t.strip()]
     if not set(publish_targets) <= {"app", "standalone"} or not publish_targets:
@@ -549,26 +932,33 @@ def main():
 
     for st in stages:
         if st == "deps":
-            build_ffmpeg(src["ffmpeg"], build / "ffmpeg", ff, vk_headers, ff_options, a.jobs, env,
-                         sysroot=first_existing(tc / "mpv/sysroot"))
-            build_libplacebo(src["libplacebo"], build / "libplacebo", lp, vk_headers, vulkan_sdk, compiler_sdk, a.jobs, env)
-            print(f"CB1 {a.profile.upper()} FFmpeg and libplacebo built.")
+            build_ffmpeg(src["ffmpeg"], build / "ffmpeg", ff, vk_headers, ff_options, jobs, env,
+                         sysroot=first_existing(tc / "mpv/sysroot"), ccache_bin=ccache_bin,
+                         reconfigure=a.reconfigure)
+            build_libplacebo(src["libplacebo"], build / "libplacebo", lp, vk_headers, vulkan_sdk,
+                             compiler_sdk, lock["libplacebo_submodules"], jobs, env,
+                             ccache_bin=ccache_bin, reconfigure=a.reconfigure)
+            print(f"CB1 {a.profile.upper()} FFmpeg and libplacebo ready.")
         elif st == "libplacebo":
-            build_libplacebo(src["libplacebo"], build / "libplacebo", lp, vk_headers, vulkan_sdk, compiler_sdk, a.jobs, env)
-            print(f"CB1 {a.profile.upper()} libplacebo rebuilt.")
+            build_libplacebo(src["libplacebo"], build / "libplacebo", lp, vk_headers, vulkan_sdk,
+                             compiler_sdk, lock["libplacebo_submodules"], jobs, env,
+                             ccache_bin=ccache_bin, reconfigure=a.reconfigure)
+            print(f"CB1 {a.profile.upper()} libplacebo ready.")
         elif st == "core":
             if not stock_ff_inc:
                 p.error("--stock-ffmpeg-include required")
-            build_cb1_core(src["cb1"], build / "cb1", core, ff, lp, stock_ff_inc, a.jobs, a.run_core_tests, env)
-            print(f"Core SDK installed ({a.profile.upper()}).")
+            build_cb1_core(src["cb1"], build / "cb1", core, ff, lp, stock_ff_inc, jobs, a.run_core_tests, env,
+                           ccache_bin=ccache_bin, reconfigure=a.reconfigure)
+            print(f"Core SDK ready ({a.profile.upper()}).")
         elif st == "hdr210":
             if not a.hdr210_src:
                 p.error("--hdr210-src required for --stage hdr210")
             if not (dxc and spirv_val and spirv_dis):
                 p.error("--dxc, --spirv-val, and --spirv-dis required for --stage hdr210")
-            build_hdr210(a.hdr210_src, build / "hdr210", hdr, lp, vk_headers, dxc, spirv_val, spirv_dis, a.jobs, env)
+            build_hdr210(root, a.hdr210_src, build / "hdr210", hdr, lp, vk_headers, dxc, spirv_val, spirv_dis,
+                         jobs, env, ccache_bin=ccache_bin, shader_cache=shader_cache, reconfigure=a.reconfigure)
             prepend_env_paths(env, "LD_LIBRARY_PATH", [hdr / "lib"])
-            print(f"External HDR210 SDK installed at {hdr}")
+            print(f"External HDR210 SDK ready at {hdr}")
         elif st in ("mpv", "embedded", "preflight"):
             if not hdr.exists():
                 p.error(f"HDR210 SDK not found at {hdr}; pass --hdr210-sdk or build --stage hdr210 first")
@@ -582,11 +972,13 @@ def main():
             ]
             run(*check, "--deps-only", env=env)
             if st == "mpv":
-                build_mpv_variant(src["mpv"], build / "mpv-native", mpv_native, hdr, rpath_link,
-                                  False, a.jobs, env, integration, ff_bin=ff / "bin")
+                build_mpv_variant(src["mpv"], build / "mpv-native", mpv_native, ff, lp, core, hdr, rpath_link,
+                                  False, jobs, env, integration, ff_bin=ff / "bin",
+                                  ccache_bin=ccache_bin, reconfigure=a.reconfigure)
             elif st == "embedded":
-                build_mpv_variant(src["mpv"], build / "mpv-embedded", mpv_embedded, hdr, rpath_link,
-                                  True, a.jobs, env, integration, ff_bin=ff / "bin")
+                build_mpv_variant(src["mpv"], build / "mpv-embedded", mpv_embedded, ff, lp, core, hdr, rpath_link,
+                                  True, jobs, env, integration, ff_bin=ff / "bin",
+                                  ccache_bin=ccache_bin, reconfigure=a.reconfigure)
             if st in ("mpv", "preflight"):
                 run(*check, "--mpv", build / "mpv-native/mpv", "--libmpv", build / "mpv-native/libmpv.so.2.7.0", env=env)
             if st == "preflight" and (build / "mpv-embedded/libmpv.so.2.7.0").exists():
@@ -602,10 +994,12 @@ def main():
             prepend_env_paths(env, "LD_LIBRARY_PATH", [hdr / "lib"])
             stage_standalone(root, out_dir, patchelf, a.profile, env)
         elif st == "app":
-            build_app(root, out_dir, src["mpv"], app_dir, pub_cache, a.profile, lock_path, a.jobs)
+            build_app(root, out_dir, src["mpv"], app_dir, pub_cache, a.profile, lock_path, jobs)
         elif st == "publish":
             publish_artifacts(root, out_dir, app_dir, a.profile, lock_path, lock,
                               publish_targets, hdr210_src=a.hdr210_src, allow_dirty=a.allow_dirty)
+
+    print(f"[timing] total elapsed: {time.monotonic() - t_total:.2f}s")
 
 
 if __name__ == "__main__":
