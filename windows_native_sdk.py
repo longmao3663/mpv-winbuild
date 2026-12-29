@@ -100,7 +100,11 @@ def create_sdk(*, job, src, gcc, bins, heads, stage, ffprobe, products):
     def_file = sdk_lib/"libmpv.def"
     def_file.write_text("LIBRARY libmpv-2.dll\nEXPORTS\n" + "\n".join(sorted(set(symbols)))+"\n", encoding="ascii")
     lib_tool = ms_lib()
-    subprocess.run([lib_tool, "/nologo", "/machine:x64", f"/def:{def_file}", f"/out:{sdk_lib/'libmpv.lib'}"], check=True)
+    # lib.exe also writes a sibling .exp; do not put intermediates in the SDK.
+    intermediates = job/"msvc-import"
+    intermediates.mkdir()
+    subprocess.run([lib_tool, "/nologo", "/machine:x64", f"/def:{def_file}", f"/out:{intermediates/'libmpv.lib'}"], cwd=intermediates, check=True)
+    copy_product(intermediates/"libmpv.lib", sdk_lib/"libmpv.lib")
     for name in HEADER_NAMES:
         copy_product(source("mpv/include/mpv/"+name), sdk/"include/mpv"/name)
     notices = {
