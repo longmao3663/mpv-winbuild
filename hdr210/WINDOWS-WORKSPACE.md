@@ -80,3 +80,7 @@ Windows QA used the clean br_dev_dv source baseline with FFmpeg b584bb59, mpv fe
 - No actual Windows UI presentation, Blu-ray playback, physical HDMI/DV, full Windows task lifecycle or FULL/release acceptance. Linux build entry is unchanged apart from the Windows-only dispatch; no Linux execution was performed in this round.
 
 Only use plan and verify commands against the intended exact current checkout; a merge or documentation update can change the source-revision identity and require a new build/receipt, even if component code is identical. Do not rewrite old receipts to pretend a historical run used a newer commit. Logs and full local receipts remain off the public repository.
+
+### Optional compiler cache (development QA)
+
+`build --ccache <absolute-ccache.exe>` opts in to a private cache under the task/profile output. Default is off. Meson, CMake and the optional FFmpeg compiler wrapper still select the configured UCRT64 GCC. The receipt identifies the cache program SHA; the log records start/end statistics. The first check on this machine compiled one C function without cache, then with a cold and warm cache: three identical COFF object SHA-256 values, one miss and one direct hit. This is not a full application or constrained-memory performance measurement.

@@ -103,12 +103,23 @@ def build(root,out,a,heads,paths=None):
              "builder_files":{n:digest(F.parent/n) for n in ("windows_workspace.py","windows_dependencies.py","windows_ffmpeg.sh","build.py")},"tools":{k:{"path":str(v),"sha256":digest(v)} for k,v in tools.items()},
              "rebuilt":["libplacebo","hdr210-gpu","cb1","mpv"],"reused":["FFmpeg development libraries","libplacebo external build dependencies","libbluray runtime ABI","external toolchain/dependencies"],
              "all_components_rebuilt":False,"physical_output_tested":False,"dependency_inputs":provenance}
+    cache_exe=None
+    if a.ccache:
+        cache_exe=regular(Path(a.ccache).resolve(strict=True))
+        if cache_exe.name.lower()!="ccache.exe":raise ValueError("--ccache requires the chosen ccache.exe")
+        receipt["tools"]["ccache"]={"path":str(cache_exe),"sha256":digest(cache_exe)}
     save(job/"receipt.json",receipt)
     env=os.environ.copy()
     for key in ("CFLAGS","CPPFLAGS","LDFLAGS","CXXFLAGS","CC","CXX","CMAKE_TOOLCHAIN_FILE","PKG_CONFIG_SYSROOT_DIR","MESON_PACKAGE_CACHE_DIR"):env.pop(key,None)
     bins=[hdr/"bin",lp/"bin",lua/"bin",up/"bin",gcc.parent,Path(sys.executable).parent,tools["meson.exe"].parent,tools["ninja.exe"].parent,tool("git.exe").parent]
     env.update(PATH=os.pathsep.join(map(str,bins))+os.pathsep+str(Path(os.environ["SystemRoot"])/"System32")+os.pathsep+os.environ["SystemRoot"],
                CCACHE_DISABLE="1",PKG_CONFIG=str(pc),PKG_CONFIG_PATH=os.pathsep.join(str(p/"lib/pkgconfig") for p in (cb,lp,lua,up)))
+    if cache_exe:
+        for key in tuple(env):
+            if key.startswith("CCACHE_"):env.pop(key,None)
+        cache=inside(out,"cache/compiler");cache.mkdir(parents=True,exist_ok=True)
+        env.update(CCACHE_DIR=str(cache),CCACHE_COMPILERCHECK="content",CCACHE_BASEDIR=str(root))
+        run([cache_exe,"--show-stats"],env,log)
     env["PKG_CONFIG_LIBDIR"]=env["PKG_CONFIG_PATH"]
     env["TMP"]=env["TEMP"]=str(job/"tmp"); (job/"tmp").mkdir()
     def go(*args): run(args,env,log)
@@ -116,6 +127,7 @@ def build(root,out,a,heads,paths=None):
     def cm(name,source,dest,*extra):
         d=job/name
         go(cmake,"-S",source,"-B",d,"-G","Ninja",f"-DCMAKE_C_COMPILER={gcc}",f"-DCMAKE_MAKE_PROGRAM={ninja}",
+           *([f"-DCMAKE_C_COMPILER_LAUNCHER={cache_exe}",f"-DCMAKE_CXX_COMPILER_LAUNCHER={cache_exe}"] if cache_exe else []),
            "-DCMAKE_JOB_POOLS=yu_link=1","-DCMAKE_JOB_POOL_LINK=yu_link",f"-DPKG_CONFIG_EXECUTABLE={pc}",f"-DCMAKE_INSTALL_PREFIX={dest}","-DCMAKE_BUILD_TYPE=Release",*extra)
         go(cmake,"--build",d,"--parallel",a.jobs);go(cmake,"--install",d)
     try:
@@ -128,7 +140,12 @@ def build(root,out,a,heads,paths=None):
         native=job/"native.ini"
         items={"c":gcc,"cpp":gcc.with_name("g++.exe"),"ar":gcc.with_name("gcc-ar.exe"),"strip":gcc.with_name("strip.exe"),"windres":gcc.with_name("windres.exe"),"pkg-config":pc,"python3":Path(sys.executable)}
         if any("'" in str(v) for v in items.values()): raise ValueError("Apostrophe in native tool path is unsupported")
-        native.write_text("[binaries]\n"+"".join(f"{k} = '{v.as_posix()}'\n" for k,v in items.items()),encoding="utf-8")
+        def binary(k,v):
+            if cache_exe and k in {"c","cpp"}:
+                if "'" in cache_exe.as_posix():raise ValueError("Apostrophe in ccache path")
+                return f"['{cache_exe.as_posix()}', '{v.as_posix()}']"
+            return f"'{v.as_posix()}'"
+        native.write_text("[binaries]\n"+"".join(f"{k} = {binary(k,v)}\n" for k,v in items.items()),encoding="utf-8")
         # libplacebo is a producer of the custom DV ABI, never take an old DLL by name.
         fresh=prefix/"libplacebo"; lpb=job/"libplacebo"
         go(meson,"setup",lpb,paths["libplacebo"],"--native-file",native,"--wrap-mode=nodownload","--buildtype=release","-Dbackend_max_links=1",
@@ -152,7 +169,7 @@ def build(root,out,a,heads,paths=None):
             if not make.is_file():make=regular(bash.with_name("make.exe"))
             nasm=tool("nasm.exe"); ff=prefix/"ffmpeg"; ffb=job/"ffmpeg";ffb.mkdir()
             child=env.copy();child["MSYSTEM"]="UCRT64";child["CHERE_INVOKING"]="1"
-            run([bash,"--noprofile","--norc",F.with_name("windows_ffmpeg.sh").as_posix(),paths["ffmpeg"],ff,up,lp,gcc.parent,make,nasm.parent,a.jobs,bd],child,log,ffb)
+            run([bash,"--noprofile","--norc",F.with_name("windows_ffmpeg.sh").as_posix(),paths["ffmpeg"],ff,up,lp,gcc.parent,make,nasm.parent,a.jobs,bd,*( [cache_exe] if cache_exe else [] )],child,log,ffb)
             bins.insert(0,ff/"bin");env["PATH"]=str(ff/"bin")+os.pathsep+env["PATH"]
             env["PKG_CONFIG_PATH"]=str(ff/"lib/pkgconfig")+os.pathsep+env["PKG_CONFIG_PATH"];env["PKG_CONFIG_LIBDIR"]=env["PKG_CONFIG_PATH"]
             receipt["rebuilt"].insert(1,"ffmpeg");receipt["reused"].remove("FFmpeg development libraries")
@@ -195,6 +212,7 @@ def build(root,out,a,heads,paths=None):
             if not {"avcodec-63.dll","avutil-61.dll","avformat-63.dll"}<=set(products):raise ValueError("incomplete source FFmpeg stage")
         for name,p in products.items():
             if digest(p)!=digest(stage/name):raise ValueError(f"wrong staged producer: {name}")
+        if cache_exe:run([cache_exe,"--show-stats"],env,log)
         receipt["source_products"]={k:digest(v) for k,v in products.items()}
         clean=env.copy();clean["PATH"]=str(system)+os.pathsep+os.environ["SystemRoot"]
         run([stage/"mpv.com","--no-config","--version"],clean,log,stage)
@@ -316,7 +334,7 @@ def main():
         if name=="app":
             s.add_argument("--native",action="store_true",help="compile and link against the current verified native job SDK (default without an archive)");s.add_argument("--sdk-archive");s.add_argument("--sdk-lock");s.add_argument("--pub-cache",required=True)
         if name=="build":
-            s.add_argument("--source-ffmpeg",action=argparse.BooleanOptionalAction,default=True,help="compile FFmpeg and the pinned Blu-ray/UDF provider from source (default); --no-source-ffmpeg is compatibility-only");s.add_argument("--msys-root",default="C:/msys64");s.add_argument("--deps-root",help="verified relocatable toolchain (default deps/toolchains/windows-x64)");s.add_argument("--reuse-root",help="explicit historical dependency prefix; not independent QA");s.add_argument("--gcc",default="C:/msys64/ucrt64/bin/gcc.exe");s.add_argument("--jobs",type=int,default=0)
+            s.add_argument("--source-ffmpeg",action=argparse.BooleanOptionalAction,default=True,help="compile FFmpeg and the pinned Blu-ray/UDF provider from source (default); --no-source-ffmpeg is compatibility-only");s.add_argument("--msys-root",default="C:/msys64");s.add_argument("--ccache",metavar="CCACHE.EXE",help="optional content-checked compiler cache, private per task/profile");s.add_argument("--deps-root",help="verified relocatable toolchain (default deps/toolchains/windows-x64)");s.add_argument("--reuse-root",help="explicit historical dependency prefix; not independent QA");s.add_argument("--gcc",default="C:/msys64/ucrt64/bin/gcc.exe");s.add_argument("--jobs",type=int,default=0)
     a=parser.parse_args()
     if not a.root:parser.error("pass --root <workspace> before the subcommand")
     root=a.root.resolve(strict=True);out=inside(root,"out/windows-x64/qa")

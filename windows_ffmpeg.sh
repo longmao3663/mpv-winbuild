@@ -25,7 +25,15 @@ if [[ -n "$bluray" ]]; then
     [[ "$("$pc" --variable=pcfiledir libbluray)" == "$bluray/lib/pkgconfig" ]]
 fi
 export LC_ALL=C
-args=(--target-os=mingw32 --arch=x86_64 --cc=gcc --cxx=g++
+cc=gcc
+cxx=g++
+if [[ -n "${10:-}" ]]; then
+    cache_bin=$(cygpath -au "${10}")
+    export PATH="$ccdir:/usr/bin:$(dirname "$cache_bin"):$PATH"
+    cc="ccache gcc"
+    cxx="ccache g++"
+fi
+args=(--target-os=mingw32 --arch=x86_64 "--cc=$cc" "--cxx=$cxx"
  --disable-debug --disable-doc --disable-stripping --disable-static --enable-shared
  --enable-pic --enable-runtime-cpudetect --enable-gpl --enable-version3
  --enable-dxva2 --enable-d3d11va --enable-d3d12va --enable-gmp --enable-gnutls
