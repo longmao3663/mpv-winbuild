@@ -27,9 +27,9 @@
     "mpv": {
       "repository": "https://github.com/longmao3663/mpv",
       "branch": "br_dev_dv",
-      "revision": "fef1d5d9587c12a1ce381b8ae8c6981bbaaab803",
+      "revision": "c183c06f14bff44018c33ecdb5d7bed506e770c0",
       "path": "src/mpv",
-      "tree": "d17ed1b58b8007d9e76c0fc780ecffc6fb49b9e5"
+      "tree": "6d2dc151743dde7932895d9bfd52b714f9b289bb"
     }
   },
   "libplacebo_submodules": {
