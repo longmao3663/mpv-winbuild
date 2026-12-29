@@ -44,6 +44,26 @@ def state(root):
         if git(p,"status","--porcelain","--untracked-files=normal"): raise ValueError(f"{name}: local changes")
         repos[name]=head
     return repos
+def attest_selected(paths,heads):
+    """Validate selected source epochs/locks, not just the bootstrap baseline."""
+    from windows_tasks import clean_source, nested_spec, verify_nested
+    for name,repo in paths.items():
+        if git(repo,"rev-parse","HEAD")!=heads[name]:raise ValueError("source changed during job: "+name)
+        clean_source(repo);verify_nested(repo,nested_spec(repo))
+    builder=paths["mpv-winbuild"]/"hdr210";app=paths["yuplayer"]/"scripts/linux"
+    def read(p):return json.loads(p.read_text(encoding="utf-8"))
+    for n in ("cb1-development.lock.json","cb1-full.lock.json"):
+        lock=read(builder/n)
+        if lock!=read(app/n):raise ValueError(n+": selected source lock copies differ")
+        for repo,entry in lock["source"].items():
+            if heads[repo]!=entry["revision"] or git(paths[repo],"rev-parse","HEAD^{tree}")!=entry["tree"]:raise ValueError(n+": selected dependency is not locked: "+repo)
+        for rel,sha in lock["libplacebo_submodules"].items():
+            if git(inside(paths["libplacebo"],rel),"rev-parse","HEAD")!=sha:raise ValueError("selected libplacebo submodule mismatch")
+        if git(paths["mpv"]/"subprojects/cinema-civetweb","rev-parse","HEAD")!=lock["integration"]["civetweb"]:raise ValueError("selected CivetWeb mismatch")
+    for repo,lock in (("hdr210-gpu",read(app/"cb1-private-sdk.lock.json")["hdr210"]),("libbluray",read(app/"libbluray-source.lock.json"))):
+        if heads[repo]!=lock["revision"] or git(paths[repo],"rev-parse","HEAD^{tree}")!=lock["tree"]:raise ValueError("selected provider is not locked: "+repo)
+        for rel,sha in lock.get("submodules",{}).items():
+            if git(inside(paths[repo],rel),"rev-parse","HEAD")!=sha:raise ValueError("selected provider submodule mismatch")
 def bootstrap(root):
     import importlib.util
     spec=importlib.util.spec_from_file_location("yu_root_init",inside(root,"init_workspace.py"))
@@ -194,6 +214,7 @@ def build(root,out,a,heads,paths=None):
             run([stage/"mpv.com","--no-config","--vo=null","--ao=null","--frames=24",
                  "bd://0","--bluray-device="+str(job/"bdmv-fixture")],clean,log,stage)
         receipt.update(state="passed",tests=["version (isolated PATH)","3-frame synthetic decode/null outputs","actual DV ABI/provider check and mpv_create"],artifacts={str(p.relative_to(job)):digest(p) for p in stage.iterdir()})
+        attest_selected(paths,heads)
         save(job/"receipt.json",receipt);save(out/"latest.json",{"id":runid})
         print("Native runtime:",stage/"mpv.com")
     except BaseException as ex:
@@ -236,6 +257,7 @@ def appbuild(root,out,a,heads,paths):
         if mode=="native-sdk-direct":
             run([sys.executable,"-B",checkout/"scripts/windows/verify_native_qa_sdk.py",n/"sdk",manifest_sha,"--bundle",release],env,log,release)
         receipt.update(state="passed",engine=mode,run_path=str(exe),artifacts={p.relative_to(job).as_posix():digest(p) for p in release.rglob("*") if p.is_file()})
+        attest_selected(paths,heads)
         save(job/"receipt.json",receipt);save(out/"app-latest.json",{"id":runid});print("Application ("+mode+"):",exe)
     except BaseException as e:
         receipt.update(state="failed",error=str(e));save(job/"receipt.json",receipt);raise
@@ -311,6 +333,8 @@ def main():
         if issues:raise ValueError("; ".join(issues))
         if a.cmd=="task":tasks.dispatch(root,a,heads);return
         paths,heads,out=tasks.select(root,heads,a.task,a.profile)
+        if F.parent!=paths["mpv-winbuild"]:raise ValueError("use the build.py in this task's selected mpv-winbuild worktree")
+        attest_selected(paths,heads)
         if a.cmd=="plan":print(json.dumps({"sources":heads,"platform":"windows-x64","native":["libplacebo","libbluray+libudfread","ffmpeg","hdr210-gpu","cb1","mpv","QA SDK"],"external":["provisioned toolchain and external codec libraries"],"source_paths":{k:str(v) for k,v in paths.items()}},indent=2));return
         if a.cmd=="verify-app":verify_app(out,heads);return
         if a.cmd=="app":appbuild(root,out,a,heads,paths);return
