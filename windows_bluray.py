@@ -40,7 +40,7 @@ def build_bluray(source, build, prefix, native, meson, ninja, env, log, jobs, ru
     # Force the committed libudfread gitlink even when a system provider exists.
     run([meson, "setup", build, source, "--native-file", native,
          "--wrap-mode=nodownload", "--force-fallback-for=libudfread",
-         "--buildtype=release", f"--prefix={prefix}", "--libdir=lib",
+         "--buildtype=release", "-Dbackend_max_links=1", f"--prefix={prefix}", "--libdir=lib",
          "--bindir=bin", "-Ddefault_library=shared", "-Dembed_udfread=true",
          "-Dlibudfread:embed_udfread=true", "-Dbdj_jar=disabled",
          "-Dfreetype=enabled", "-Dlibxml2=enabled",

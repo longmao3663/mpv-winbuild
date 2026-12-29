@@ -99,7 +99,7 @@ def build(root,out,a,heads,paths=None):
     runid=datetime.datetime.now().strftime("%Y%m%d-%H%M%S")+"-"+uuid.uuid4().hex[:6]
     job=inside(out,Path("build")/runid); job.mkdir(parents=True)
     log=job/"build.log"; prefix=job/"prefix"; cb=prefix/"cb1"; hdr=prefix/"hdr210"
-    receipt={"schema":1,"id":runid,"profile":"qa","state":"building","sources":heads,"builder_revision":git(F.parent,"rev-parse","HEAD"),
+    receipt={"schema":1,"id":runid,"profile":"qa","resources":{"compiler_jobs":a.jobs,"cmake_meson_concurrent_links":1,"parallel_native_stages":1},"state":"building","sources":heads,"builder_revision":git(F.parent,"rev-parse","HEAD"),
              "builder_files":{n:digest(F.parent/n) for n in ("windows_workspace.py","windows_dependencies.py","windows_ffmpeg.sh","build.py")},"tools":{k:{"path":str(v),"sha256":digest(v)} for k,v in tools.items()},
              "rebuilt":["libplacebo","hdr210-gpu","cb1","mpv"],"reused":["FFmpeg development libraries","libplacebo external build dependencies","libbluray runtime ABI","external toolchain/dependencies"],
              "all_components_rebuilt":False,"physical_output_tested":False,"dependency_inputs":provenance}
@@ -116,7 +116,7 @@ def build(root,out,a,heads,paths=None):
     def cm(name,source,dest,*extra):
         d=job/name
         go(cmake,"-S",source,"-B",d,"-G","Ninja",f"-DCMAKE_C_COMPILER={gcc}",f"-DCMAKE_MAKE_PROGRAM={ninja}",
-           f"-DPKG_CONFIG_EXECUTABLE={pc}",f"-DCMAKE_INSTALL_PREFIX={dest}","-DCMAKE_BUILD_TYPE=Release",*extra)
+           "-DCMAKE_JOB_POOLS=yu_link=1","-DCMAKE_JOB_POOL_LINK=yu_link",f"-DPKG_CONFIG_EXECUTABLE={pc}",f"-DCMAKE_INSTALL_PREFIX={dest}","-DCMAKE_BUILD_TYPE=Release",*extra)
         go(cmake,"--build",d,"--parallel",a.jobs);go(cmake,"--install",d)
     try:
         reuse={}
@@ -131,7 +131,7 @@ def build(root,out,a,heads,paths=None):
         native.write_text("[binaries]\n"+"".join(f"{k} = '{v.as_posix()}'\n" for k,v in items.items()),encoding="utf-8")
         # libplacebo is a producer of the custom DV ABI, never take an old DLL by name.
         fresh=prefix/"libplacebo"; lpb=job/"libplacebo"
-        go(meson,"setup",lpb,paths["libplacebo"],"--native-file",native,"--wrap-mode=nodownload","--buildtype=release",
+        go(meson,"setup",lpb,paths["libplacebo"],"--native-file",native,"--wrap-mode=nodownload","--buildtype=release","-Dbackend_max_links=1",
            f"--prefix={fresh}","--libdir=lib","--bindir=bin","-Ddefault_library=shared","-Dtests=false","-Ddemos=false",
            "-Dglslang=disabled","-Dunwind=disabled","-Dvulkan=enabled","-Dd3d11=enabled","-Dopengl=enabled","-Dvk-proc-addr=enabled","-Dgl-proc-addr=enabled",
            "-Dshaderc=enabled","-Dlcms=enabled","-Ddovi=enabled","-Dlibdovi=enabled","-Dxxhash=enabled")
@@ -164,7 +164,7 @@ def build(root,out,a,heads,paths=None):
         go(tools["ctest.exe"],"--test-dir",job/"hdr210","--output-on-failure","-R","sdk_exports|embedded_assets|validate_spirv")
         cm("cb1",paths["cb1"]/"adapters/windows-sdr",cb,"-DCB1_D3D11_TESTS=ON")
         mp=job/"mpv"
-        go(meson,"setup",mp,paths["mpv"],"--native-file",native,"--wrap-mode=nodownload","--buildtype=release","-Dgpl=true","-Dlibmpv=true","-Dcplayer=true","-Ddefault_library=shared","-Dtests=true","-Dlua=lua52","-Dd3d11=enabled","-Dd3d-hwaccel=enabled","-Dvulkan=enabled","-Dgl=enabled","-Dhdr210=enabled",f"-Dhdr210-sdk={hdr}","-Dcb1-adapter=disabled","-Dcb1-native-stack=enabled","-Dcb1-d3d11-adapter=enabled","-Dmanpage-build=disabled","-Dhtml-build=disabled","-Dpdf-build=disabled")
+        go(meson,"setup",mp,paths["mpv"],"--native-file",native,"--wrap-mode=nodownload","--buildtype=release","-Dbackend_max_links=1","-Dgpl=true","-Dlibmpv=true","-Dcplayer=true","-Ddefault_library=shared","-Dtests=true","-Dlua=lua52","-Dd3d11=enabled","-Dd3d-hwaccel=enabled","-Dvulkan=enabled","-Dgl=enabled","-Dhdr210=enabled",f"-Dhdr210-sdk={hdr}","-Dcb1-adapter=disabled","-Dcb1-native-stack=enabled","-Dcb1-d3d11-adapter=enabled","-Dmanpage-build=disabled","-Dhtml-build=disabled","-Dpdf-build=disabled")
         go(ninja,"-C",mp,"-j",a.jobs,"mpv.exe","mpv.com","libmpv-2.dll")
         stage=job/"stage";stage.mkdir()
         import collections
