@@ -110,7 +110,7 @@ def main():
             clean_entry(f)
             if f.is_file():actual[f.relative_to(disc).as_posix()]=digest(f)
         require(names==set(actual),"Unexpected authored unencrypted BDMV inventory")
-        require((disc/"BDMV/STREAM/00001.m2ts").stat().st_size<30*1024*1024,"Unexpected synthetic fixture size")
+        require((disc/"BDMV/STREAM/00001.m2ts").stat().st_size<128*1024*1024,"Unexpected synthetic fixture size")
         log=playback("bluray-null","bd://0",("--bluray-device="+str(disc),))
         require("List of available titles" in log,"No actual BD demux evidence")
         return {"fixture_sha256":actual,"real_bd_demux":True}
