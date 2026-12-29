@@ -29,7 +29,9 @@ cc=gcc
 cxx=g++
 if [[ -n "${10:-}" ]]; then
     cache_bin=$(cygpath -au "${10}")
-    export PATH="$ccdir:/usr/bin:$(dirname "$cache_bin"):$PATH"
+    export PATH="$(dirname "$cache_bin"):$ccdir:/usr/bin:$PATH"
+    [[ "$(cygpath -am "$(command -v ccache.exe)")" == "$(cygpath -am "$cache_bin")" ]] || { echo "FFmpeg cache executable differs from receipt" >&2; exit 1; }
+    [[ "$(cygpath -am "$(command -v gcc.exe)")" == "$(cygpath -am "$ccdir/gcc.exe")" ]] || { echo "FFmpeg compiler differs from receipt" >&2; exit 1; }
     cc="ccache gcc"
     cxx="ccache g++"
 fi
