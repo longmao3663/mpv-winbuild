@@ -3,11 +3,12 @@
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 
 REFERENCE = 'f7ea38387c3958a4a9938b163d6b3074ba0ade60'
 UPSTREAM = 'aced1f308b000d6d614442b103107ee533aa7fad'
-MANIFEST_SHA256 = '63cb07fa291f6484165a0e51762cb22bb202bca09a9be0cf42bd7ad8d6d65052'
+MANIFEST_SHA256 = 'e92f670a7ee5bf5cf2828912a621c5f7144c125154eda4f4ebf6e1c9f2709615'
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()
@@ -38,6 +39,13 @@ def main():
     actual = {p.relative_to(root).as_posix() for p in root.rglob('*') if p.is_file()}
     if actual != expected:
         raise SystemExit('Unlisted/missing vendor files: '+str(sorted(actual ^ expected)))
+    # Verify shader include closure as well as file identity. A valid
+    # manifest can otherwise still omit a transitive source dependency.
+    for source in root.glob("upstream/system/shaders/*.hlsl"):
+        for include in re.findall(r'^\s*#include\s+"([^"]+)"',source.read_text(encoding="utf-8"),re.M):
+            child=(source.parent/include).resolve(strict=True)
+            if not child.is_relative_to(root) or child.relative_to(root).as_posix() not in expected:
+                raise SystemExit("missing/untracked shader include: "+include)
     print(REFERENCE, 'vendored', len(manifest['files']), 'original source/notice files verified')
 
 if __name__ == '__main__':

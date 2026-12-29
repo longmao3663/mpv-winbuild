@@ -1,0 +1,90 @@
+# TV-led helper migration: source-only QA, no HDMI
+
+The Windows unified workspace compiles and verifies the original vendored Kodi
+reference independently of the retired workspace. This stage does not grant
+physical output authority, and cannot satisfy the signed player-helper release
+contract.
+
+Run from PowerShell against the chosen worktree and mpv checkout:
+
+```powershell
+python -B src/mpv-winbuild/windows_tvled_helpers.py --builder src/mpv-winbuild --mpv src/mpv --job out/windows-x64/qa/tvled-contracts-001
+```
+
+The destination must not exist. The script resolves the exact MSVC/Windows
+SDK versions listed in the checked-in stream15 toolchain lock; builds six
+isolated P1 tests from their source, validates the vendored Kodi manifest and
+its blobs, and records binary/source/compiler hashes and command output.
+The supervisor's physical role is explicitly rejected (exit 64).
+No live display test is executed, and there is no signed cohort.
+
+Optional fresh video helper compilation requires a successful current-source
+native build with freshly compiled FFmpeg:
+
+```powershell
+python -B src/mpv-winbuild/windows_tvled_helpers.py --builder src/mpv-winbuild --mpv src/mpv --cb1 src/cb1 --native-job out/windows-x64/qa/build/<id> --job out/windows-x64/qa/tvled-video-001
+```
+
+The build checks the native receipt and FFmpeg producer DLL hashes, generates
+MSVC import libraries from PE exports, compiles the 10 exact vendored Kodi
+shaders using FXC, compiles DvGpuCarrier, DvRpuTransport, DvMappingTables
+and carrier source, and links the original isolated P1 video test against
+those libraries. No existing shader bytecode or historical .obj is reused.
+The only automatic execution checks the no-argument rejection code; it is
+not evidence that a film decoded or rendered successfully.
+
+## Remaining mandatory production-helper migration
+
+- `p1-trial-build.ps1` consumes 17 historical object/library/generated inputs
+  in its local prerequisite manifest, plus the MSVC toolchain, current NVIDIA
+  NVAPI headers and import library. The old Windows V9 publisher also pins
+  V8 SDK archive, three tested historical EXEs and the old libmpv DLL.
+- Rebuild the generated owner TUs from the **verified vendored** source using
+  adapt-realowner.py, generate-hdr-host.py, and adapt-v9-fixed-drs.py, retaining
+  exact anchor checking. Build the P1 session, timeline, observer, trial CLI,
+  owner, shaders and carrier against this job's FFmpeg/libbluray headers,
+  and construct the real same-source import library and separately named
+  audio provider. NVAPI is an external SDK dependency, not a vendored Kodi
+  component; provision and verify its license/version/hash before compiling.
+- `p1-shadow-audio-pin.h` hardcodes a historical filename, size, SHA256 and
+  absolute QA path. `candidate-pin.h` uses a generated exact runtime closure
+  and diagnostic-film pins. `p1-master-gpu.h` uses generated module pins.
+  Regenerate genuine new build identities, preserve file locking/loader
+  closure and retain strict runtime verification. Do not patch out checks,
+  copy an old DLL, or reuse the old signature.
+- The actual signed app-primary/owner/observer contract has several absolute
+  experimental paths in mpv-winbuild and Flutter/native runner. A relocated
+  full deployment needs a cohesive session path and authenticated code
+  inventory, matching app SHA and runtime loaded provider identities.
+  The offscreen tests here do not justify enabling that UI or deleting its
+  old QA evidence. Existing production source checks remain untouched.
+
+The full helper gate remains OPEN until source-built trial/observer/runtime
+and signed cohort validate against the actual current app and all dependency
+hashes. A successful mock test or PE compile does not count as physical
+TV-led acceptance. The retired workspace and original receipts are preserved.
+
+## Initial reproduction
+
+Six source-rebuilt mock tests passed. The first independent video helper
+build exposed an incomplete vendor closure: FXC error X1507 in
+dovi_compose_chroma.hlsl because dovi_el_horizontal.hlsl was absent. The
+same include is required by dovi_compose_luma.hlsl. This was not a
+decoder error or hardware behavior: legacy reused shader bytecode hid the
+missing source. The original missing file exists at the pinned upstream
+revision, blob 963a66e6d8908b039dd849fae486159417701b8c, and needs a paired
+vendor manifest/pin update before source recompilation can pass.
+The paired vendor correction includes this exact upstream blob; the expanded
+manifest/pin checks 39 files and the shader include closure. The repeat
+source build compiled all ten shaders, nine translation units, three fresh
+FFmpeg import libraries, linked p1-video-offscreen.exe and rejected plain
+arguments (64).
+
+A separate offscreen regression on the six-frame synthetic 4K23.976 P7 FEL
+fixture (SHA256 8354b1e90e394ef671fe4e387731d8b4c0b23c1ef0d03410288860c177a24db3)
+using that binary and the previous successful same-source FFmpeg stage:
+EOF 6 pairs / 156 ms, STOP 3 pairs / 125 ms, SEEK request 3 pairs / 109 ms; all
+rc=0. Each stream used GPU copy (not GPU direct) for all pairs with no source
+CPU readback; no physical HDMI or audio output. A SEEK request is not proof
+of reopening/recovery at the target. This is a helper regression, not the
+new integrated native/app signed release.
