@@ -235,13 +235,15 @@ def build(root,out,a,heads,paths=None):
            f"-DHDR210_VULKAN_INCLUDE_DIR={paths['libplacebo']/'3rdparty/Vulkan-Headers/include'}","-DBUILD_TESTING=ON")
         go(tools["ctest.exe"],"--test-dir",job/"hdr210","--output-on-failure","-R","sdk_exports|embedded_assets|validate_spirv")
         cm("cb1",paths["cb1"]/"adapters/windows-sdr",cb,"-DCB1_D3D11_TESTS=ON")
+        from windows_cohort import mpv_configuration, capture_prefixes, verify_audio, AUDIO
         mp=job/"mpv"
-        go(meson,"setup",mp,paths["mpv"],"--native-file",native,"--wrap-mode=nodownload","--buildtype=release","-Dbackend_max_links=1","-Dgpl=true","-Dlibmpv=true","-Dcplayer=true","-Ddefault_library=shared","-Dtests=true","-Dlua=lua52","-Dd3d11=enabled","-Dd3d-hwaccel=enabled","-Dvulkan=enabled","-Dgl=enabled","-Dhdr210=enabled",f"-Dhdr210-sdk={hdr}","-Dcb1-adapter=disabled","-Dcb1-native-stack=enabled","-Dcb1-d3d11-adapter=enabled","-Dmanpage-build=disabled","-Dhtml-build=disabled","-Dpdf-build=disabled")
-        go(ninja,"-C",mp,"-j",a.jobs,"mpv.exe","mpv.com","libmpv-2.dll")
+        extra_mpv, mpv_outputs=mpv_configuration(paths["mpv"])
+        go(meson,"setup",mp,paths["mpv"],*extra_mpv,"--native-file",native,"--wrap-mode=nodownload","--buildtype=release","-Dbackend_max_links=1","-Dgpl=true","-Dlibmpv=true","-Dcplayer=true","-Ddefault_library=shared","-Dtests=true","-Dlua=lua52","-Dd3d11=enabled","-Dd3d-hwaccel=enabled","-Dvulkan=enabled","-Dgl=enabled","-Dhdr210=enabled",f"-Dhdr210-sdk={hdr}","-Dcb1-adapter=disabled","-Dcb1-native-stack=enabled","-Dcb1-d3d11-adapter=enabled","-Dmanpage-build=disabled","-Dhtml-build=disabled","-Dpdf-build=disabled")
+        go(ninja,"-C",mp,"-j",a.jobs,*mpv_outputs)
         stage=job/"stage";stage.mkdir()
         import collections
         scan=collections.deque()
-        for name in ("mpv.exe","mpv.com","libmpv-2.dll"):
+        for name in mpv_outputs:
             shutil.copy2(mp/name,stage/name); scan.append(stage/name)
         system=Path(os.environ["SystemRoot"])/"System32"
         while scan:
@@ -258,7 +260,11 @@ def build(root,out,a,heads,paths=None):
         # Equal ABI alone is insufficient: for producers built in this run,
         # verify the DLL bytes in the runnable stage came from its own job.
         products={"libmpv-2.dll":mp/"libmpv-2.dll","libplacebo-420.dll":lp/"bin/libplacebo-420.dll","libmadvr.dll":hdr/"bin/libmadvr.dll"}
+        if AUDIO in mpv_outputs:
+            verify_audio(stage,mp/AUDIO); products[AUDIO]=mp/AUDIO
         if a.source_ffmpeg:
+            receipt["source_prefixes"]=capture_prefixes(job,ffmpeg=ff,libplacebo=lp,libbluray=bd,cb1=cb,mpv=mp,**{"hdr210-gpu":hdr})
+            receipt["builder_files"]["windows_cohort.py"]=digest(F.with_name("windows_cohort.py"))
             products["libbluray-4.dll"]=bd/"bin/libbluray-4.dll"
             imported=sp.check_output([gcc.with_name("objdump.exe"),"-p",ff/"bin/avformat-63.dll"],text=True,errors="replace")
             if not re.search(r"(?im)^\s*DLL Name: libbluray-4\.dll\s*$",imported):raise ValueError("FFmpeg not linked with Blu-ray")
