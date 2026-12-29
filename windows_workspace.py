@@ -174,7 +174,13 @@ def build(root,out,a,heads,paths=None):
             env["PKG_CONFIG_PATH"]=str(ff/"lib/pkgconfig")+os.pathsep+env["PKG_CONFIG_PATH"];env["PKG_CONFIG_LIBDIR"]=env["PKG_CONFIG_PATH"]
             receipt["rebuilt"].insert(1,"ffmpeg");receipt["reused"].remove("FFmpeg development libraries")
             receipt["ffmpeg_from_source"]={"revision":heads["ffmpeg"],"configure_script_sha256":digest(F.with_name("windows_ffmpeg.sh")),"compiler_sha256":digest(gcc),"make_sha256":digest(make),"nasm_sha256":digest(nasm)}
-        cm("hdr210",paths["hdr210-gpu"],hdr,f"-DPython3_EXECUTABLE={sys.executable}",f"-DLIBPLACEBO_SDK={lp}",
+        shader_args=[]
+        if getattr(a,"incremental",False):
+            if not (paths["hdr210-gpu"]/"tools/spirv_cache.py").is_file():raise ValueError("selected HDR210 source has no verified shader cache")
+            shader_cache=inside(out,"cache/spirv")
+            shader_args=[f"-DHDR210_SPIRV_CACHE_DIR={shader_cache}",f"-DHDR210_SPIRV_JOBS={min(a.jobs,2)}"]
+            receipt["shader_cache"]={"path":str(shader_cache),"jobs":min(a.jobs,2),"source":heads["hdr210-gpu"]}
+        cm("hdr210",paths["hdr210-gpu"],hdr,*shader_args,f"-DPython3_EXECUTABLE={sys.executable}",f"-DLIBPLACEBO_SDK={lp}",
            "-DHDR210_ENABLE_D3D11=ON","-DHDR210_ENABLE_VULKAN=ON",f"-DHDR210_DXC_EXECUTABLE={regular(deps/'dxc/bin/x64/dxc.exe')}",
            f"-DHDR210_SPIRV_VAL_EXECUTABLE={regular(up/'bin/spirv-val.exe')}",f"-DHDR210_SPIRV_DIS_EXECUTABLE={regular(up/'bin/spirv-dis.exe')}",
            f"-DHDR210_VULKAN_INCLUDE_DIR={paths['libplacebo']/'3rdparty/Vulkan-Headers/include'}","-DBUILD_TESTING=ON")
