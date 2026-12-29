@@ -125,8 +125,23 @@ def main():
         require(bundle.is_relative_to(appjob),"App bundle escaped current job")
         verify_bundle(sdk,pin,bundle)
         checkout=appjob/"src"
-        verifier=a.app_validator or checkout/"scripts/windows/verify_qa_bundle_contract.py"
+        git=["git","-c","safe.directory="+checkout.as_posix(),"-C",str(checkout)]
+        compile_head=sp.check_output(git+["rev-parse","HEAD"],text=True).strip()
+        require(compile_head==ar["sources"]["yuplayer"],"Compiled app checkout source identity changed")
+        require(not sp.check_output(git+["status","--porcelain","--untracked-files=no"],text=True).strip(),
+                "Tracked compiled app checkout changed")
+        verifier=(a.app_validator or checkout/"scripts/windows/verify_qa_bundle_contract.py").absolute()
         require(verifier.is_file(),"Explicit trusted QA app validator required for frozen old app")
+        clean_entry(verifier)
+        verifier_checkout=verifier.parent.parent.parent
+        vgit=["git","-c","safe.directory="+verifier_checkout.as_posix(),"-C",str(verifier_checkout)]
+        vhead=sp.check_output(vgit+["rev-parse","HEAD"],text=True).strip()
+        require(not sp.check_output(vgit+["status","--porcelain","--untracked-files=normal"],text=True).strip(),
+                "Validation tool checkout has local changes")
+        verifier_proof={"source_revision":vhead,
+                        "files":{n:digest(verifier.parent/n) for n in
+                                 (verifier.name,"verify_native_qa_sdk.py","verify_dv_runtime_abi.py")},
+                        "external":a.app_validator is not None}
         run("app-actual-qa",[sys.executable,"-B",verifier,"--bundle",bundle,"--sdk",sdk,
                             "--manifest-sha256",pin,"--receipt",appjob/"receipt.json"],env)
         # Both requested Dart contracts are used when available in THIS exact app
@@ -140,7 +155,7 @@ def main():
         package=checkout/".dart_tool/package_config.json"
         require(package.is_file(),"No actual app Dart package configuration")
         base=[dart,"--packages="+str(package)]
-        qa=(checkout/"scripts/windows/native_qa_contract_cli.dart").is_file()
+        qa=a.app_validator is None and (checkout/"scripts/windows/native_qa_contract_cli.dart").is_file()
         for kind in ("identity","bundle"):
             script=checkout/f"scripts/windows/verify_{kind}_contract.dart"
             if qa:
@@ -148,7 +163,8 @@ def main():
             elif kind=="identity":
                 run("app-dart-identity-static",base+[script],os.environ.copy(),checkout)
         return {"app_receipt_sha256":digest(appjob/"receipt.json"),"runner":str(exe),
-                "actual_qa_validator":str(verifier),"dart_native_qa_profiles":qa,
+                "actual_qa_validator":str(verifier),"validator_identity":verifier_proof,"compiled_app_revision":compile_head,"dart_native_qa_profiles":qa,
+                "identity_static_checked":True,
                 "physical_output":False,"formal_release":False}
     case("app-qa-contract",app)
     report["state"]="passed" if all(r["state"]=="passed" for r in report["results"].values()) else "incomplete"
