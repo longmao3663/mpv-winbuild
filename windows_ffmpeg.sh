@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Workspace-owned MSYS2 build, no downloads, runs outside source checkout.
 set -euo pipefail
+export PATH=/usr/bin:"$PATH"
 src=$(cygpath -au "$1")
 dest=$(cygpath -am "$2")
 dep=$(cygpath -am "$3")
