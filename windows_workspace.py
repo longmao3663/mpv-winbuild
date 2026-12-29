@@ -11,6 +11,7 @@ import shutil
 import subprocess as sp
 import sys
 import uuid
+import struct
 
 REPOS = ("mpv-winbuild","ffmpeg","libplacebo","cb1","hdr210-gpu","mpv","yuplayer","libbluray")
 F = Path(__file__).resolve()
@@ -205,11 +206,34 @@ def verified(out,heads):
     for name,sha in r["artifacts"].items():
         if digest(inside(job,name))!=sha:raise ValueError(f"artifact differs: {name}")
     return job
+def verify_app(out,heads):
+    tag=json.loads((out/"app-latest.json").read_text())["id"]
+    if not re.fullmatch(r"\d{8}-\d{6}-[0-9a-f]{6}",tag):raise ValueError("invalid app receipt ID")
+    job=inside(out,Path("build")/("app-"+tag));r=json.loads((job/"receipt.json").read_text())
+    if r.get("state")!="passed" or r["sources"]!=heads:raise ValueError("app baseline differs")
+    release=inside(job,"app-native" if r["engine"]=="current-source-native-dev" else "src/build/windows/x64/runner/Release")
+    expected=r["artifacts"];files=[p for p in release.rglob("*") if p.is_file()]
+    current={p.relative_to(job).as_posix() for p in files}
+    if not current or current!=set(expected):raise ValueError("unexpected desktop runtime inventory")
+    if any(re.search(r"(?i)(InstallHelper|ProtectedHelper|RecoveryHost|updater).*\.exe$",p.name) for p in files):
+        raise ValueError("update helper present in developer runtime")
+    for p in files:
+        if digest(inside(job,p.relative_to(job)))!=expected[p.relative_to(job).as_posix()]:raise ValueError(f"app file changed: {p.name}")
+    for name in ("YUPlayer.exe","flutter_windows.dll","libmpv-2.dll","media_kit_libs_windows_video_plugin.dll","data/app.so","data/icudtl.dat"):
+        if regular(release/name).stat().st_size==0:raise ValueError(f"empty runtime component: {name}")
+    with (release/"YUPlayer.exe").open("rb") as stream:
+        if stream.read(2)!=b"MZ":raise ValueError("not an executable")
+        stream.seek(60);offset=struct.unpack("<I",stream.read(4))[0];stream.seek(offset)
+        if stream.read(6)!=b"PE\0\0\x64\x86":raise ValueError("runner is not x64")
+    clean=os.environ.copy();clean["PATH"]=str(Path(os.environ["SystemRoot"])/"System32")
+    sp.run([sys.executable,"-B",job/"src/scripts/windows/verify_dv_runtime_abi.py",release],env=clean,cwd=release,check=True)
+    print("Verified x64 manual-update developer runtime:",release/"YUPlayer.exe")
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root",type=Path,default=next((p for p in F.parents if (p/"init_workspace.py").is_file()),None))
     sub=parser.add_subparsers(dest="cmd",required=True)
-    for name in ("plan","build","verify","app"):
+    for name in ("plan","build","verify","app","verify-app"):
         s=sub.add_parser(name);s.add_argument("--profile",choices=["qa"],default="qa")
         if name=="app":
             s.add_argument("--native",action="store_true",help="stage and verify the latest independently source-built native engine in a separate developer runtime");s.add_argument("--sdk-archive",required=True);s.add_argument("--sdk-lock");s.add_argument("--pub-cache",required=True)
@@ -224,6 +248,7 @@ def main():
         issues=init.verify_locks(root)
         if issues:raise ValueError("; ".join(issues))
         if a.cmd=="plan":print(json.dumps({"sources":heads,"platform":"windows-x64","native":["libplacebo","hdr210-gpu","cb1","mpv"],"external":["ffmpeg","libbluray"]},indent=2));return
+        if a.cmd=="verify-app":verify_app(out,heads);return
         if a.cmd=="app":appbuild(root,out,a,heads);return
         if a.cmd=="build":
             if not 1<=a.jobs<=64:parser.error("--jobs must be 1..64")
