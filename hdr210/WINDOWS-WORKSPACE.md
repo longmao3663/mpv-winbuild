@@ -86,3 +86,23 @@ Local Windows migration checkpoint: recipient tree 12,439 independently hashed f
 ### Optional compiler cache (development QA)
 
 `build --ccache <absolute-ccache.exe>` opts in to a private cache under the task/profile output. Default is off. Meson, CMake and the optional FFmpeg compiler wrapper still select the configured UCRT64 GCC. The receipt identifies the cache program SHA; the log records start/end statistics. The first check on this machine compiled one C function without cache, then with a cold and warm cache: three identical COFF object SHA-256 values, one miss and one direct hit. This is not a full application or constrained-memory performance measurement.
+
+### No-change verification
+
+An `--incremental` request can skip the native compilation only if its
+explicit source/recipe/options, tracked and nested source bytes, actual
+compiler/SDK/environment identity, resource budget and previous passing
+native receipt all agree. The previous stage and SDK files are rehashed;
+the current mpv null decode, actual DV ABI and native QA source checker
+must run. A second current input snapshot must also match. The new
+invocation receipt is explicitly `passed-noop` and records the previous
+native receipt hash. It never labels reused output as a fresh build or
+changes the last passing native pointer. `--reconfigure` never takes this
+branch. A changed source continues through the verified producer cache.
+
+Cached source-provider prefixes are imported only after seal validation.
+A separate generated pkg-config view relocates the package metadata to
+that job's byte-identical imported DLL/import-lib/header copies. Actual
+pkgconf probes for seven core packages must resolve inside the current
+job before downstream compilation. Historical cache paths are not used for
+downstream library linking. The original sealed metadata is not rewritten.
