@@ -29,11 +29,15 @@ cc=gcc
 cxx=g++
 if [[ -n "${10:-}" ]]; then
     cache_bin=$(cygpath -au "${10}")
-    export PATH="$(dirname "$cache_bin"):$ccdir:/usr/bin:$PATH"
-    [[ "$(cygpath -am "$(command -v ccache.exe)")" == "$(cygpath -am "$cache_bin")" ]] || { echo "FFmpeg cache executable differs from receipt" >&2; exit 1; }
+    # The provisioned ccache may share a directory with another GCC.
+    # Invoke ccache by its chosen absolute tool path; resolve gcc/g++ only
+    # from the configured UCRT64 toolchain before any cache tool directory.
+    [[ -x "$cache_bin" && "$cache_bin" != *" "* ]] || { echo "FFmpeg cache executable/path unavailable" >&2; exit 1; }
+    export PATH="$ccdir:/usr/bin:$PATH"
     [[ "$(cygpath -am "$(command -v gcc.exe)")" == "$(cygpath -am "$ccdir/gcc.exe")" ]] || { echo "FFmpeg compiler differs from receipt" >&2; exit 1; }
-    cc="ccache gcc"
-    cxx="ccache g++"
+    [[ "$(cygpath -am "$(command -v g++.exe)")" == "$(cygpath -am "$ccdir/g++.exe")" ]] || { echo "FFmpeg C++ compiler differs from receipt" >&2; exit 1; }
+    cc="$cache_bin gcc"
+    cxx="$cache_bin g++"
 fi
 # The workspace lock serializes native stages, but GNU make can still
 # start more than one large DLL/executable link. POSIX flock on the actual
