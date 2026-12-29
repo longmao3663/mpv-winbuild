@@ -110,6 +110,32 @@ def prefix_probe(target, forbidden=None):
     return results
 
 
+def activate_snapshot(partial, target):
+    """Retry transient Windows directory-sharing violations; never replace a target."""
+    import time
+    if target!=target.resolve() or partial!=partial.resolve() or partial.parent!=target.parent or not re.fullmatch(
+            re.escape(target.name)+r"\.partial-[0-9a-f]{32}",partial.name):
+        raise ValueError("invalid staged dependency snapshot")
+    if target.exists():raise ValueError("destination already exists; not replacing it")
+    check_node(partial)
+    for attempt in range(6):
+        try:
+            partial.rename(target)
+            return
+        except PermissionError as err:
+            if getattr(err,"winerror",None) not in (5,32,33) or attempt==5 or target.exists():
+                raise
+            time.sleep(0.5*(attempt+1))
+
+
+def finish_import(partial, target):
+    # This may only complete an already indexed, fully verified local snapshot.
+    validate=verify(partial)
+    prefix_probe(partial)
+    activate_snapshot(partial,target)
+    print(json.dumps({**validate,"pkgconf":prefix_probe(target)},indent=2))
+
+
 def provision(origin, target):
     origin = origin.resolve(strict=True)
     if target != target.resolve() or target == origin or origin in target.parents or target in origin.parents:
@@ -142,18 +168,22 @@ def provision(origin, target):
     spec={"schema":1,"packs":list(PACKS),"files":files,"rewrites":rewrites}
     (tmp/MANIFEST).write_text(json.dumps(spec,indent=2,sort_keys=True)+"\n",encoding="utf-8")
     prefix_probe(tmp,origin)
-    tmp.rename(target)
+    activate_snapshot(tmp,target)
     print(json.dumps({**verify(target),"pkgconf":prefix_probe(target,origin)},indent=2))
 
 
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("command",choices=["import","verify"])
+    p.add_argument("command",choices=["import","finish","verify"])
     p.add_argument("--deps-root",type=Path,required=True)
     p.add_argument("--from-deps",type=Path)
+    p.add_argument("--partial",type=Path)
     a=p.parse_args()
     if a.command=="import":
         if not a.from_deps:p.error("import requires --from-deps")
         provision(a.from_deps, a.deps_root.absolute())
+    elif a.command=="finish":
+        if not a.partial:p.error("finish requires --partial")
+        finish_import(a.partial.absolute(),a.deps_root.absolute())
     else:
         print(json.dumps({**verify(a.deps_root),"pkgconf":prefix_probe(a.deps_root)},indent=2))
