@@ -1,0 +1,30 @@
+"""A no-op attempt must reuse a fully verified native job, never create a fresh receipt."""
+from pathlib import Path
+import json
+
+def request_contract(receipt, a, deps, native, identity):
+    # identity is computed from real input files/environment in the current
+    # locked build transaction, not supplied by the caller or a previous job.
+    return {"schema":1,"profile":receipt["profile"],"sources":receipt["sources"],
+        "builder_revision":receipt["builder_revision"],"builder_files":receipt["builder_files"],
+        "tools":receipt["tools"],"resources":receipt["resources"],"dependency_inputs":receipt["dependency_inputs"],
+        "identity":identity,"deps_root":str(deps),"native_sha256":__import__("windows_sdk_contract").digest(native),
+        "source_ffmpeg":bool(a.source_ffmpeg),"msys_root":str(Path(a.msys_root).resolve()),
+        "cache_exe":str(Path(a.ccache).resolve()) if a.ccache else None}
+
+def match(out, contract, *, reconfigure=False):
+    """Return a previous real native job or None. A corrupt prior match fails closed."""
+    if reconfigure:return None
+    loc=out/"latest.json"
+    if not loc.is_file():return None
+    import re
+    tag=json.loads(loc.read_text())["id"]
+    if not re.fullmatch(r"\d{8}-\d{6}-[a-f0-9]{6}",tag):
+        raise ValueError("Invalid previous native ID")
+    job=out/"build"/tag
+    if job.resolve(strict=True)!=job:raise ValueError("Redirected previous native job")
+    old=json.loads((job/"receipt.json").read_text())
+    if old.get("build_request_contract")!=contract:return None
+    if old.get("state")!="passed" or not old.get("native_sdk") or old.get("physical_output_tested") is not False:
+        raise ValueError("Matching previous native job is not an eligible passing QA source build")
+    return job
