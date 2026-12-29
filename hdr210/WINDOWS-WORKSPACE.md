@@ -34,6 +34,42 @@ The native-QA result has **no signed physical TV-led helper contract**. Do not u
 Upcoming release gates: (1) source-built and identity-verified TV-led helper cohort, plus signed release identity and archive/upgrade tests, (2) resource-constrained incremental cold / one-change / no-change timing and equivalence, (3) shared, Linux and Windows baseline ledger on actual applicable platforms. A container with a simulated CPU count is not evidence of no swap or OOM on a real 8 GiB machine.
 
 
+## Complete same-job Windows development QA (P3)
+
+Run the single command from the selected builder's clean task source after
+all eight repository identities and nested source pins agree:
+
+```powershell
+python -B $entry --root $root qa-cycle --task <task> --pub-cache "$env:LOCALAPPDATA\Pub\Cache" --nvapi-sdk <verified-local-nvapi> --fixture-root <verified-synthetic-fixtures> --fel-fixture <verified-six-frame-fixture>
+```
+
+The one workspace lock covers native, helper and application builds and
+all subsequent acceptance. The receipt tracks source/build identities,
+ordered step outcomes and the final ordinary developer run path. Use
+the fixed synthetic samples only for QA; they do not become film-playback
+pathname restrictions. The helper build uses the unique Meson audio DLL
+(instead of renamed standard mpv) and recompiles the actual P1 trial,
+original Kodi carrier, host and CB1 Master from the source snapshot. QA
+binaries are explicitly unsigned and block physical HDMI entry points.
+No external Kodi checkout or old V8 archive is required in the new route.
+
+The two explicit Dart `--native-qa` contracts, native DV checker, ABI
+check and applicable offscreen W01/W02/W19/W20/W21/C32/W18 are run against
+that same candidate. Their QA result **does not establish** the formal
+signed DV-18 release cohort or physical Dolby Vision acceptance. The
+formal pins and default contract modes are unchanged.
+
+For development performance evaluation, the same entry takes
+`--incremental` and optional `--ccache <absolute path>`; use
+`--reconfigure` for an explicit fresh generation. The three persistent
+producer generation trees are isolated by task; cache imports must be
+sealed and byte verified into the current job. FFmpeg configure is
+reused only when its exact fingerprint and configuration outputs match;
+the verified libplacebo Meson generation is not blindly reset. HDR210's
+shader cache is private to the task and key includes all shader/compiler
+inputs. Report cold, one-source change and no-change timings separately.
+Do not confuse microbenchmarks with full build timing on an 8 GiB PC.
+
 ## Reproducibility and compatibility
 
 The pre-migration QA entry reused compiled FFmpeg/SDK files, including libbluray 1.5.0. Historical reports and commits describe that implementation. They are not present-day QA or full release qualification. Do not apply the former V8 DLL-overlay instructions; the current native path has no post-link SDK substitution. An explicit archive-only compatibility build may supply `--sdk-archive` and a matching `--sdk-lock` **without** `--native`. It is never source-built evidence.
