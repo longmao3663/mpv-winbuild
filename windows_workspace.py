@@ -122,7 +122,7 @@ def build(root,out,a,heads):
         scan=collections.deque()
         for name in ("mpv.exe","mpv.com","libmpv-2.dll"):
             shutil.copy2(mp/name,stage/name); scan.append(stage/name)
-        system=Path(env["SystemRoot"])/"System32"
+        system=Path(os.environ["SystemRoot"])/"System32"
         while scan:
             exe=scan.popleft()
             trace=sp.check_output([gcc.with_name("objdump.exe"),"-p",exe],text=True,errors="replace")
@@ -134,7 +134,7 @@ def build(root,out,a,heads):
                 candidate=next((p/dll for p in bins if (p/dll).is_file()),None)
                 if candidate: shutil.copy2(candidate,dest);scan.append(dest)
                 elif not (system/dll).exists() and not dll.lower().startswith(("api-ms-win-","ext-ms-win-")):raise ValueError(f"unresolved DLL: {dll}")
-        clean=env.copy();clean["PATH"]=str(system)+os.pathsep+env["SystemRoot"]
+        clean=env.copy();clean["PATH"]=str(system)+os.pathsep+os.environ["SystemRoot"]
         run([stage/"mpv.com","--no-config","--version"],clean,log,stage)
         run([stage/"mpv.com","--no-config","--no-terminal","--vo=null","--ao=null","--frames=3","av://lavfi:testsrc2=size=160x90:rate=24"],clean,log,stage)
         run([sys.executable,"-B",src/"yuplayer/scripts/windows/verify_dv_runtime_abi.py",stage],clean,log,stage)
