@@ -162,6 +162,29 @@ def build(root,out,a,heads,paths=None):
             receipt["incremental_producers"]={}
             receipt["incremental_tool_identity"]=identity
             receipt["builder_files"].update({name:digest(F.parent/name) for name in ("windows_incremental_producers.py","windows_incremental.py","windows_meson_cache.py","windows_bluray.py")})
+            from windows_noop import request_contract, match, tracked_source_fingerprints
+            from windows_incremental import hash_json
+            receipt["builder_files"].update({name:digest(F.parent/name) for name in ("windows_noop.py","windows_cohort.py")})
+            request=request_contract(receipt,a,deps,native,identity,paths)
+            receipt["build_request_contract"]=request
+            previous=match(out,request,reconfigure=a.reconfigure)
+            if previous is not None:
+                nr=json.loads((previous/"receipt.json").read_text())
+                if nr.get("incremental_post_identity_sha256")!=hash_json(identity):raise ValueError("Prior native post verification differs")
+                if previous!=verified(out,heads):raise ValueError("Prior native pointer changed")
+                clean=env.copy();clean["PATH"]=str(Path(os.environ["SystemRoot"])/"System32")
+                oldstage=previous/"stage"
+                run([oldstage/"mpv.com","--no-config","--no-terminal","--vo=null","--ao=null","--frames=3","av://lavfi:testsrc2=size=160x90:rate=24"],clean,log,oldstage)
+                run([sys.executable,"-B",paths["yuplayer"]/"scripts/windows/verify_dv_runtime_abi.py",oldstage],clean,log,oldstage)
+                run([sys.executable,"-B",F.parent/"hdr210/check-dv-windows.py","--sdk",previous/"sdk","--native-qa","--manifest-sha256",nr["native_sdk"]["manifest_sha256"]],clean,log,oldstage)
+                receipt["incremental_post_identity_sha256"]=verify_snapshot(deps,identity,roots,files,snapshot_env)
+                if tracked_source_fingerprints(paths)!=request["source_tree_fingerprints"]:raise ValueError("Source bytes changed during no-op verification")
+                attest_selected(paths,heads)
+                receipt.update(state="passed-noop",rebuilt=[],native_job=previous.name,native_receipt_sha256=digest(previous/"receipt.json"),
+                               tests=["verified previous native stage and SDK","actual null output and DV ABI/source probes"])
+                save(job/"receipt.json",receipt);print("Verified no-change, reused native job:",previous/"stage/mpv.com")
+                return
+
         options=("--wrap-mode=nodownload","--buildtype=release","-Dbackend_max_links=1",
            "--libdir=lib","--bindir=bin","-Ddefault_library=shared","-Dtests=false","-Ddemos=false",
            "-Dglslang=disabled","-Dunwind=disabled","-Dvulkan=enabled","-Dd3d11=enabled","-Dopengl=enabled","-Dvk-proc-addr=enabled","-Dgl-proc-addr=enabled",
@@ -295,6 +318,7 @@ def build(root,out,a,heads,paths=None):
             # BLURAY demux to decoder path again using this job's staged mpv.
             run([stage/"mpv.com","--no-config","--vo=null","--ao=null","--frames=24",
                  "bd://0","--bluray-device="+str(job/"bdmv-fixture")],clean,log,stage)
+        if increment and tracked_source_fingerprints(paths)!=request["source_tree_fingerprints"]:raise ValueError("Source bytes changed during native build")
         receipt.update(state="passed",tests=["version (isolated PATH)","3-frame synthetic decode/null outputs","actual DV ABI/provider check and mpv_create"],artifacts={str(p.relative_to(job)):digest(p) for p in stage.iterdir()})
         attest_selected(paths,heads)
         save(job/"receipt.json",receipt);save(out/"latest.json",{"id":runid})
