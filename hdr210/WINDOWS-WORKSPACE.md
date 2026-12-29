@@ -13,6 +13,27 @@ python -B $entry --root $root verify
 
 The default local snapshot is `deps/toolchains/windows-x64`; `--deps-root` selects a relocated, hash-verified snapshot. `--reuse-root` is an explicit old development mode; it is not proof of independence. Old receipts are historical evidence and must not be rewritten.
 
+
+## New native generation (development QA, not a signed release)
+
+The default Windows QA native build imports the checked dependency inventory, then builds libplacebo, libbluray with its exact libudfread gitlink, FFmpeg, HDR210, CB1 and mpv. The Blu-ray source build has BD-J JAR creation disabled. This does not validate Blu-ray Java menus, authenticate protected content or prove physical TV-led output. Existing portable or reference installations are never modified.
+
+The native job produces its own SDK directory: PE dependency closure and program binaries, the matching FFmpeg probe, mpv headers and MSVC/GNU import libraries, license notices and a SHA-256 manifest. The Windows UI must contain the corresponding native-QA CMake change. The default app build consumes that SDK during compilation and verifies both the SDK and its installed bytes. It does not start from an old V8 archive and replace DLLs afterwards.
+
+```powershell
+python -B $entry --root $root build --jobs 0
+python -B $entry --root $root verify
+python -B $entry --root $root app --native --pub-cache "$env:LOCALAPPDATA\Pub\Cache"
+python -B $entry --root $root verify-app
+```
+
+For local changes, create/adopt a clean linked worktree cohort and pass the same `--task <name>` to **every** command. Use the task-specific entry script until its framework changes are merged. Job count zero uses a measured CPU/memory budget, not unbounded parallelism. Never pass an old SDK archive to the native job. The historical archive-only option is a separate compatibility build.
+
+The native-QA result has **no signed physical TV-led helper contract**. Do not use a green build receipt to claim W04/W05/DV-18, Blu-ray hardware presentation, formal portable-release acceptance or successful TV recovery. Do not delete the retired workspace based on this result. The signed loader, helper cohort, historical QA evidence, and independent no-old-root clean build are separately qualified. Production and historical SDK hash pins remain unchanged. Local receipts and device evidence must not be checked in.
+
+Upcoming release gates: (1) source-built and identity-verified TV-led helper cohort, plus signed release identity and archive/upgrade tests, (2) resource-constrained incremental cold / one-change / no-change timing and equivalence, (3) shared, Linux and Windows baseline ledger on actual applicable platforms. A container with a simulated CPU count is not evidence of no swap or OOM on a real 8 GiB machine.
+
+
 ## Previous QA baseline (historical)
 
 

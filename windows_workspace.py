@@ -16,7 +16,7 @@ import struct
 REPOS = ("mpv-winbuild","ffmpeg","libplacebo","cb1","hdr210-gpu","mpv","yuplayer","libbluray")
 F = Path(__file__).resolve()
 def git(repo,*args):
-    return sp.check_output(["git","-C",str(repo),*args],text=True,encoding="utf-8").strip()
+    return sp.check_output(["git","-c","safe.directory="+repo.as_posix(),"-C",str(repo),*args],text=True,encoding="utf-8").strip()
 def digest(path):
     h=hashlib.sha256()
     with open(path,"rb") as f:
@@ -119,12 +119,20 @@ def build(root,out,a,heads,paths=None):
         lp=fresh;bins.insert(0,lp/"bin");env["PATH"]=str(lp/"bin")+os.pathsep+env["PATH"]
         env["PKG_CONFIG_PATH"]=str(lp/"lib/pkgconfig")+os.pathsep+env["PKG_CONFIG_PATH"];env["PKG_CONFIG_LIBDIR"]=env["PKG_CONFIG_PATH"]
         if a.source_ffmpeg:
+            from windows_bluray import build_bluray
+            bd=prefix/"libbluray"
+            receipt["libbluray_from_source"]=build_bluray(paths["libbluray"],job/"libbluray",bd,native,meson,ninja,env,log,a.jobs,run)
+            bins.insert(0,bd/"bin");env["PATH"]=str(bd/"bin")+os.pathsep+env["PATH"]
+            env["PKG_CONFIG_PATH"]=str(bd/"lib/pkgconfig")+os.pathsep+env["PKG_CONFIG_PATH"];env["PKG_CONFIG_LIBDIR"]=env["PKG_CONFIG_PATH"]
+            resolved=Path(sp.check_output([pc,"--variable=pcfiledir","libbluray"],env=env,text=True).strip()).resolve()
+            if resolved!=(bd/"lib/pkgconfig").resolve():raise ValueError("pkgconf did not select source-built Blu-ray")
+            receipt["rebuilt"].insert(1,"libbluray+libudfread");receipt["reused"].remove("libbluray runtime ABI")
             bash=regular(Path(a.msys_root).resolve()/"usr/bin/bash.exe")
             make=up.parent/"msys-tools/usr/bin/make.exe"
             if not make.is_file():make=regular(bash.with_name("make.exe"))
             nasm=tool("nasm.exe"); ff=prefix/"ffmpeg"; ffb=job/"ffmpeg";ffb.mkdir()
             child=env.copy();child["MSYSTEM"]="UCRT64";child["CHERE_INVOKING"]="1"
-            run([bash,"--noprofile","--norc",F.with_name("windows_ffmpeg.sh").as_posix(),paths["ffmpeg"],ff,up,lp,gcc.parent,make,nasm.parent,a.jobs],child,log,ffb)
+            run([bash,"--noprofile","--norc",F.with_name("windows_ffmpeg.sh").as_posix(),paths["ffmpeg"],ff,up,lp,gcc.parent,make,nasm.parent,a.jobs,bd],child,log,ffb)
             bins.insert(0,ff/"bin");env["PATH"]=str(ff/"bin")+os.pathsep+env["PATH"]
             env["PKG_CONFIG_PATH"]=str(ff/"lib/pkgconfig")+os.pathsep+env["PKG_CONFIG_PATH"];env["PKG_CONFIG_LIBDIR"]=env["PKG_CONFIG_PATH"]
             receipt["rebuilt"].insert(1,"ffmpeg");receipt["reused"].remove("FFmpeg development libraries")
@@ -159,6 +167,9 @@ def build(root,out,a,heads,paths=None):
         # verify the DLL bytes in the runnable stage came from its own job.
         products={"libmpv-2.dll":mp/"libmpv-2.dll","libplacebo-420.dll":lp/"bin/libplacebo-420.dll","libmadvr.dll":hdr/"bin/libmadvr.dll"}
         if a.source_ffmpeg:
+            products["libbluray-4.dll"]=bd/"bin/libbluray-4.dll"
+            imported=sp.check_output([gcc.with_name("objdump.exe"),"-p",ff/"bin/avformat-63.dll"],text=True,errors="replace")
+            if not re.search(r"(?im)^\s*DLL Name: libbluray-4\.dll\s*$",imported):raise ValueError("FFmpeg not linked with Blu-ray")
             for dll in (ff/"bin").glob("*.dll"):
                 if (stage/dll.name).exists():products[dll.name]=dll
             if not {"avcodec-63.dll","avutil-61.dll","avformat-63.dll"}<=set(products):raise ValueError("incomplete source FFmpeg stage")
@@ -169,39 +180,54 @@ def build(root,out,a,heads,paths=None):
         run([stage/"mpv.com","--no-config","--version"],clean,log,stage)
         run([stage/"mpv.com","--no-config","--no-terminal","--vo=null","--ao=null","--frames=3","av://lavfi:testsrc2=size=160x90:rate=24"],clean,log,stage)
         run([sys.executable,"-B",paths["yuplayer"]/"scripts/windows/verify_dv_runtime_abi.py",stage],clean,log,stage)
+        if a.source_ffmpeg:
+            from windows_native_sdk import create_sdk
+            sdk_products={**products,"mpv.exe":mp/"mpv.exe","mpv.com":mp/"mpv.com"}
+            sdk=create_sdk(job=job,src=paths,gcc=gcc,bins=bins,heads=heads,stage=stage,
+                           ffprobe=ff/"bin/ffprobe.exe",products=sdk_products)
+            receipt["native_sdk"]={"manifest_sha256":sdk["manifest_sha256"],"path":"sdk","publishable":False}
         receipt.update(state="passed",tests=["version (isolated PATH)","3-frame synthetic decode/null outputs","actual DV ABI/provider check and mpv_create"],artifacts={str(p.relative_to(job)):digest(p) for p in stage.iterdir()})
         save(job/"receipt.json",receipt);save(out/"latest.json",{"id":runid})
         print("Native runtime:",stage/"mpv.com")
     except BaseException as ex:
         receipt.update(state="failed",error=str(ex));save(job/"receipt.json",receipt);raise
-def appbuild(root,out,a,heads):
+def appbuild(root,out,a,heads,paths):
     """Compile fresh app in isolation using its own CMake pin; do not rebrand an SDK."""
-    src=root/"src/yuplayer"; runid=datetime.datetime.now().strftime("%Y%m%d-%H%M%S")+"-"+uuid.uuid4().hex[:6]
+    src=paths["yuplayer"]; runid=datetime.datetime.now().strftime("%Y%m%d-%H%M%S")+"-"+uuid.uuid4().hex[:6]
     job=inside(out,Path("build")/("app-"+runid)); job.mkdir(parents=True)
     log=job/"build.log"; checkout=job/"src"; env=os.environ.copy()
-    archive=regular(Path(a.sdk_archive).resolve()); lockfile=regular(Path(a.sdk_lock).resolve()) if a.sdk_lock else None
-    archive_sha=digest(archive)
-    if lockfile is None and archive_sha!=(src/"third_party/hdr210_patches/windows-sdk-archive.sha256").read_text().strip():
-        raise ValueError("SDK archive does not match application pin")
-    env.update(FLYNARWHAL_LOCAL_LIBMPV_ARCHIVE=str(archive),PUB_CACHE=str(Path(a.pub_cache).resolve(strict=True)),FLUTTER_SUPPRESS_ANALYTICS="true",DART_SUPPRESS_ANALYTICS="true")
-    env.pop("FLYNARWHAL_LOCAL_LIBMPV_SDK",None);env.pop("FLYNARWHAL_V8_COMPILE_ONLY_LOCK",None)
-    if lockfile:env["FLYNARWHAL_V8_COMPILE_ONLY_LOCK"]=str(lockfile)
-    receipt={"schema":1,"id":runid,"state":"building","sources":heads,"archive_sha256":archive_sha,"compile_only_lock_sha256":digest(lockfile) if lockfile else None,"physical_output_tested":False,"all_components_rebuilt":False}
+    archive=regular(Path(a.sdk_archive).resolve()) if a.sdk_archive else None
+    lockfile=regular(Path(a.sdk_lock).resolve()) if a.sdk_lock else None
+    if lockfile and not archive:raise ValueError("--sdk-lock needs --sdk-archive")
+    for key in ("FLYNARWHAL_LOCAL_LIBMPV_SDK","FLYNARWHAL_LOCAL_LIBMPV_ARCHIVE","FLYNARWHAL_V8_COMPILE_ONLY_LOCK","FLYNARWHAL_NATIVE_QA_SDK","FLYNARWHAL_NATIVE_QA_MANIFEST_SHA256"):
+        env.pop(key,None)
+    env.update(PUB_CACHE=str(Path(a.pub_cache).resolve(strict=True)),FLUTTER_SUPPRESS_ANALYTICS="true",DART_SUPPRESS_ANALYTICS="true")
+    receipt={"schema":2,"id":runid,"state":"building","sources":heads,"physical_output_tested":False,"all_components_rebuilt":False}
+    if archive:
+        if a.native:raise ValueError("native builds cannot take an SDK archive or overlay historical DLLs")
+        archive_sha=digest(archive)
+        if lockfile is None and archive_sha!=(src/"third_party/hdr210_patches/windows-sdk-archive.sha256").read_text().strip():
+            raise ValueError("SDK archive does not match application pin")
+        env["FLYNARWHAL_LOCAL_LIBMPV_ARCHIVE"]=str(archive)
+        if lockfile:env["FLYNARWHAL_V8_COMPILE_ONLY_LOCK"]=str(lockfile)
+        mode="pinned-reused";receipt.update(archive_sha256=archive_sha,compile_only_lock_sha256=digest(lockfile) if lockfile else None)
+    else:
+        n=verified(out,heads)
+        manifest_sha=json.loads((n/"receipt.json").read_text())["native_sdk"]["manifest_sha256"]
+        env.update(FLYNARWHAL_NATIVE_QA_SDK=str(n/"sdk"),FLYNARWHAL_NATIVE_QA_MANIFEST_SHA256=manifest_sha)
+        mode="native-sdk-direct";receipt.update(native_id=n.name,native_sdk_sha256=manifest_sha,native_receipt_sha256=digest(n/"receipt.json"))
     save(job/"receipt.json",receipt)
     try:
-        run(["git","-c","core.autocrlf=false","clone","--no-hardlinks","--local","--single-branch","--branch","br_dev_dv",src,checkout],env,log)
+        run(["git","-c","core.autocrlf=false","clone","--no-hardlinks","--no-checkout","--local",src,checkout],env,log)
+        run(["git","-C",checkout,"checkout","--detach",heads["yuplayer"]],env,log)
         if git(checkout,"rev-parse","HEAD")!=heads["yuplayer"]:raise ValueError("application input changed")
         flutter=tool("flutter.bat")
         run([flutter,"pub","get","--offline","--enforce-lockfile"],env,log,checkout)
         run([flutter,"build","windows","--release","--no-pub"],env,log,checkout)
         release=checkout/"build/windows/x64/runner/Release";exe=regular(release/"YUPlayer.exe")
         run([sys.executable,"-B",checkout/"scripts/windows/verify_dv_runtime_abi.py",release],env,log,checkout)
-        mode="pinned-reused"
-        if a.native:
-            n=verified(out,heads); dev=job/"app-native";shutil.copytree(release,dev)
-            for p in (n/"stage").glob("*.dll"): shutil.copy2(p,dev/p.name)
-            run([sys.executable,"-B",checkout/"scripts/windows/verify_dv_runtime_abi.py",dev],env,log,dev)
-            release=dev;exe=dev/"YUPlayer.exe";mode="current-source-native-dev";receipt["native_receipt_sha256"]=digest(n/"receipt.json")
+        if mode=="native-sdk-direct":
+            run([sys.executable,"-B",checkout/"scripts/windows/verify_native_qa_sdk.py",n/"sdk",manifest_sha,"--bundle",release],env,log,release)
         receipt.update(state="passed",engine=mode,run_path=str(exe),artifacts={p.relative_to(job).as_posix():digest(p) for p in release.rglob("*") if p.is_file()})
         save(job/"receipt.json",receipt);save(out/"app-latest.json",{"id":runid});print("Application ("+mode+"):",exe)
     except BaseException as e:
@@ -214,6 +240,9 @@ def verified(out,heads):
     if {f.relative_to(job).as_posix() for f in (job/"stage").iterdir()}!={Path(n).as_posix() for n in r["artifacts"]}:raise ValueError("stage inventory differs")
     for name,sha in r["artifacts"].items():
         if digest(inside(job,name))!=sha:raise ValueError(f"artifact differs: {name}")
+    if r.get("native_sdk"):
+        from windows_sdk_contract import verify_sdk
+        verify_sdk(job/"sdk",r["native_sdk"]["manifest_sha256"])
     return job
 def verify_app(out,heads):
     tag=json.loads((out/"app-latest.json").read_text())["id"]
@@ -236,21 +265,29 @@ def verify_app(out,heads):
         if stream.read(6)!=b"PE\0\0\x64\x86":raise ValueError("runner is not x64")
     clean=os.environ.copy();clean["PATH"]=str(Path(os.environ["SystemRoot"])/"System32")
     sp.run([sys.executable,"-B",job/"src/scripts/windows/verify_dv_runtime_abi.py",release],env=clean,cwd=release,check=True)
+    if r["engine"]=="native-sdk-direct":
+        if not re.fullmatch(r"\d{8}-\d{6}-[a-f0-9]{6}",r["native_id"]):raise ValueError("invalid native source ID")
+        native=inside(out,Path("build")/r["native_id"]); nr=native/"receipt.json"
+        if digest(nr)!=r["native_receipt_sha256"]:raise ValueError("native source receipt changed")
+        sp.run([sys.executable,"-B",job/"src/scripts/windows/verify_native_qa_sdk.py",native/"sdk",r["native_sdk_sha256"],"--bundle",release],env=clean,check=True)
     print("Verified x64 manual-update developer runtime:",release/"YUPlayer.exe")
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root",type=Path,default=next((p for p in F.parents if (p/"init_workspace.py").is_file()),None))
+    import windows_tasks as tasks
     sub=parser.add_subparsers(dest="cmd",required=True)
+    tasks.add_parser(sub)
     for name in ("plan","build","verify","app","verify-app","deps-import","deps-verify"):
-        s=sub.add_parser(name);s.add_argument("--profile",choices=["qa"],default="qa")
+        s=sub.add_parser(name);s.add_argument("--profile",choices=["qa","full"],default="qa")
+        if not name.startswith("deps-"):s.add_argument("--task")
         if name in ("deps-import","deps-verify"):
             s.add_argument("--deps-root",type=Path)
             if name=="deps-import":s.add_argument("--from-deps",type=Path,required=True)
         if name=="app":
-            s.add_argument("--native",action="store_true",help="stage and verify the latest independently source-built native engine in a separate developer runtime");s.add_argument("--sdk-archive",required=True);s.add_argument("--sdk-lock");s.add_argument("--pub-cache",required=True)
+            s.add_argument("--native",action="store_true",help="compile and link against the current verified native job SDK (default without an archive)");s.add_argument("--sdk-archive");s.add_argument("--sdk-lock");s.add_argument("--pub-cache",required=True)
         if name=="build":
-            s.add_argument("--source-ffmpeg",action="store_true",help="also compile current FFmpeg from source; retain the provisioned libbluray ABI");s.add_argument("--msys-root",default="C:/msys64");s.add_argument("--deps-root",help="verified relocatable toolchain (default deps/toolchains/windows-x64)");s.add_argument("--reuse-root",help="explicit historical dependency prefix; not independent QA");s.add_argument("--gcc",default="C:/msys64/ucrt64/bin/gcc.exe");s.add_argument("--jobs",type=int,default=4)
+            s.add_argument("--source-ffmpeg",action=argparse.BooleanOptionalAction,default=True,help="compile FFmpeg and the pinned Blu-ray/UDF provider from source (default); --no-source-ffmpeg is compatibility-only");s.add_argument("--msys-root",default="C:/msys64");s.add_argument("--deps-root",help="verified relocatable toolchain (default deps/toolchains/windows-x64)");s.add_argument("--reuse-root",help="explicit historical dependency prefix; not independent QA");s.add_argument("--gcc",default="C:/msys64/ucrt64/bin/gcc.exe");s.add_argument("--jobs",type=int,default=0)
     a=parser.parse_args()
     if not a.root:parser.error("pass --root <workspace> before the subcommand")
     root=a.root.resolve(strict=True);out=inside(root,"out/windows-x64/qa")
@@ -265,10 +302,12 @@ def main():
         heads=state(root)
         issues=init.verify_locks(root)
         if issues:raise ValueError("; ".join(issues))
-        if a.cmd=="plan":print(json.dumps({"sources":heads,"platform":"windows-x64","native":["libplacebo","hdr210-gpu","cb1","mpv"],"external":["ffmpeg","libbluray"]},indent=2));return
+        if a.cmd=="task":tasks.dispatch(root,a,heads);return
+        paths,heads,out=tasks.select(root,heads,a.task,a.profile)
+        if a.cmd=="plan":print(json.dumps({"sources":heads,"platform":"windows-x64","native":["libplacebo","libbluray+libudfread","ffmpeg","hdr210-gpu","cb1","mpv","QA SDK"],"external":["provisioned toolchain and external codec libraries"],"source_paths":{k:str(v) for k,v in paths.items()}},indent=2));return
         if a.cmd=="verify-app":verify_app(out,heads);return
-        if a.cmd=="app":appbuild(root,out,a,heads);return
+        if a.cmd=="app":appbuild(root,out,a,heads,paths);return
         if a.cmd=="build":
-            if not 1<=a.jobs<=64:parser.error("--jobs must be 1..64")
-            build(root,out,a,heads);return
+            a.jobs=tasks.job_budget(a.jobs)
+            build(root,out,a,heads,paths);return
         job=verified(out,heads); print("Verified native QA runtime:",job/"stage/mpv.com")
