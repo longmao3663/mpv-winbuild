@@ -145,6 +145,16 @@ def build(root,out,a,heads):
                 candidate=next((p/dll for p in bins if (p/dll).is_file()),None)
                 if candidate: shutil.copy2(candidate,dest);scan.append(dest)
                 elif not (system/dll).exists() and not dll.lower().startswith(("api-ms-win-","ext-ms-win-")):raise ValueError(f"unresolved DLL: {dll}")
+        # Equal ABI alone is insufficient: for producers built in this run,
+        # verify the DLL bytes in the runnable stage came from its own job.
+        products={"libmpv-2.dll":mp/"libmpv-2.dll","libplacebo-420.dll":lp/"bin/libplacebo-420.dll","libmadvr.dll":hdr/"bin/libmadvr.dll"}
+        if a.source_ffmpeg:
+            for dll in (ff/"bin").glob("*.dll"):
+                if (stage/dll.name).exists():products[dll.name]=dll
+            if not {"avcodec-63.dll","avutil-61.dll","avformat-63.dll"}<=set(products):raise ValueError("incomplete source FFmpeg stage")
+        for name,p in products.items():
+            if digest(p)!=digest(stage/name):raise ValueError(f"wrong staged producer: {name}")
+        receipt["source_products"]={k:digest(v) for k,v in products.items()}
         clean=env.copy();clean["PATH"]=str(system)+os.pathsep+os.environ["SystemRoot"]
         run([stage/"mpv.com","--no-config","--version"],clean,log,stage)
         run([stage/"mpv.com","--no-config","--no-terminal","--vo=null","--ao=null","--frames=3","av://lavfi:testsrc2=size=160x90:rate=24"],clean,log,stage)
