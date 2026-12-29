@@ -165,10 +165,25 @@ def appbuild(root,out,a,heads):
         run([flutter,"build","windows","--release","--no-pub"],env,log,checkout)
         release=checkout/"build/windows/x64/runner/Release";exe=regular(release/"YUPlayer.exe")
         run([sys.executable,"-B",checkout/"scripts/windows/verify_dv_runtime_abi.py",release],env,log,checkout)
-        receipt.update(state="passed",engine="pinned-reused",run_path=str(exe),artifacts={p.relative_to(job).as_posix():digest(p) for p in release.rglob("*") if p.is_file()})
-        save(job/"receipt.json",receipt);save(out/"app-latest.json",{"id":runid});print("Application (fresh UI, pinned reused engine):",exe)
+        mode="pinned-reused"
+        if a.native:
+            n=verified(out,heads); dev=job/"app-native";shutil.copytree(release,dev)
+            for p in (n/"stage").glob("*.dll"): shutil.copy2(p,dev/p.name)
+            run([sys.executable,"-B",checkout/"scripts/windows/verify_dv_runtime_abi.py",dev],env,log,dev)
+            release=dev;exe=dev/"YUPlayer.exe";mode="current-source-native-dev";receipt["native_receipt_sha256"]=digest(n/"receipt.json")
+        receipt.update(state="passed",engine=mode,run_path=str(exe),artifacts={p.relative_to(job).as_posix():digest(p) for p in release.rglob("*") if p.is_file()})
+        save(job/"receipt.json",receipt);save(out/"app-latest.json",{"id":runid});print("Application ("+mode+"):",exe)
     except BaseException as e:
         receipt.update(state="failed",error=str(e));save(job/"receipt.json",receipt);raise
+def verified(out,heads):
+    tag=json.loads((out/"latest.json").read_text())["id"]
+    if not re.fullmatch(r"\d{8}-\d{6}-[0-9a-f]{6}",tag):raise ValueError("invalid receipt ID")
+    job=inside(out,Path("build")/tag);r=json.loads((job/"receipt.json").read_text())
+    if r["state"]!="passed" or heads!=r["sources"] or not r["artifacts"]:raise ValueError("verification baseline changed")
+    if {f.relative_to(job).as_posix() for f in (job/"stage").iterdir()}!={Path(n).as_posix() for n in r["artifacts"]}:raise ValueError("stage inventory differs")
+    for name,sha in r["artifacts"].items():
+        if digest(inside(job,name))!=sha:raise ValueError(f"artifact differs: {name}")
+    return job
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root",type=Path,default=next((p for p in F.parents if (p/"init_workspace.py").is_file()),None))
@@ -176,7 +191,7 @@ def main():
     for name in ("plan","build","verify","app"):
         s=sub.add_parser(name);s.add_argument("--profile",choices=["qa"],default="qa")
         if name=="app":
-            s.add_argument("--sdk-archive",required=True);s.add_argument("--sdk-lock");s.add_argument("--pub-cache",required=True)
+            s.add_argument("--native",action="store_true",help="stage and verify the latest independently source-built native engine in a separate developer runtime");s.add_argument("--sdk-archive",required=True);s.add_argument("--sdk-lock");s.add_argument("--pub-cache",required=True)
         if name=="build":
             s.add_argument("--reuse-root",required=True);s.add_argument("--gcc",required=True);s.add_argument("--jobs",type=int,default=4)
     a=parser.parse_args()
@@ -192,12 +207,4 @@ def main():
         if a.cmd=="build":
             if not 1<=a.jobs<=64:parser.error("--jobs must be 1..64")
             build(root,out,a,heads);return
-        tag=json.loads((out/"latest.json").read_text())["id"]
-        if not re.fullmatch(r"\d{8}-\d{6}-[0-9a-f]{6}",tag):raise ValueError("invalid receipt ID")
-        job=inside(out,Path("build")/tag);r=json.loads((job/"receipt.json").read_text())
-        if r["state"]!="passed" or heads!=r["sources"] or not r["artifacts"]:raise ValueError("verification baseline changed")
-        if {f.relative_to(job).as_posix() for f in (job/"stage").iterdir()}!={Path(n).as_posix() for n in r["artifacts"]}:raise ValueError("stage inventory differs")
-        for name,sha in r["artifacts"].items():
-            if digest(inside(job,name))!=sha:raise ValueError(f"artifact differs: {name}")
-        print("Verified native QA runtime:",job/"stage/mpv.com")
-
+        job=verified(out,heads); print("Verified native QA runtime:",job/"stage/mpv.com")
