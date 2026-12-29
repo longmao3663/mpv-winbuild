@@ -7,14 +7,14 @@
       "repository": "https://github.com/longmao3663/FFmpeg",
       "branch": "br_dev_dv",
       "revision": "b584bb5958f42f79ba1bd1f893bae645bd6e91c0",
-      "path": "ports/ffmpeg-cb1",
+      "path": "src/ffmpeg",
       "tree": "da11342f66085250c541470c1548b759eba0546a"
     },
     "libplacebo": {
       "repository": "https://github.com/longmao3663/libplacebo",
       "branch": "br_dev_dv",
       "revision": "71062febe79187d8c73595a6600b292df6fe64db",
-      "path": "ports/libplacebo-cb1",
+      "path": "src/libplacebo",
       "tree": "90cc4bfc01bd9faccb6254eb474d4f346c53ad46"
     },
     "cb1": {
@@ -28,7 +28,7 @@
       "repository": "https://github.com/longmao3663/mpv",
       "branch": "br_dev_dv",
       "revision": "fef1d5d9587c12a1ce381b8ae8c6981bbaaab803",
-      "path": "ports/mpv-cb1",
+      "path": "src/mpv",
       "tree": "d17ed1b58b8007d9e76c0fc780ecffc6fb49b9e5"
     }
   },
