@@ -102,6 +102,20 @@ def load_lock(profile: str):
     return json.loads(raw), hashlib.sha256(raw).hexdigest()
 
 
+def load_task_contract(path: Path | None):
+    if path is None:
+        env_path = os.environ.get("YU_TASK_CONTRACT")
+        if not env_path:
+            return None
+        path = Path(env_path)
+    data = json.loads(Path(path).resolve(strict=True).read_text(encoding="utf-8"))
+    require(
+        data.get("schema") == 1 and bool(data.get("dev_task")) and data.get("publishable") is False,
+        f"Invalid dev task contract: {path}",
+    )
+    return data
+
+
 def reject_private_path(rel_posix: str):
     parts = rel_posix.split("/")
     require(
@@ -115,24 +129,41 @@ def reject_private_path(rel_posix: str):
     )
 
 
-def stage(root: Path, out_dir: Path, dest: Path, patchelf: Path, profile: str):
+def stage(root: Path, out_dir: Path, dest: Path, patchelf: Path, profile: str, task_contract: Path | None = None):
     root = root.resolve(strict=True)
     out_dir = out_dir.resolve(strict=True)
     dest = dest.resolve()
     lock, lock_sha = load_lock(profile)
+    task_data = load_task_contract(task_contract)
+    if task_data:
+        require(task_data["profile"] == profile,
+                f"Task contract profile mismatch: {task_data['profile']} != {profile}")
     integ = lock["integration"]
     rt = lock["runtime"]
 
-    mpv_src = root / lock["source"]["mpv"]["path"]
-    ff_src = root / lock["source"]["ffmpeg"]["path"]
-    lp_src = root / lock["source"]["libplacebo"]["path"]
-    cb1_src = root / lock["source"]["cb1"]["path"]
-
-    prefix = out_dir / "prefix"
-    ff_prefix = prefix / "ffmpeg"
-    lp_lib = prefix / "libplacebo/lib"
-    hdr_prefix = prefix / "hdr210"
-    native_prefix = prefix / "mpv-native"
+    if task_data:
+        sources = {k: Path(v).resolve(strict=True) for k, v in task_data["sources"].items()}
+        mpv_src = sources["mpv"]
+        ff_src = sources["ffmpeg"]
+        lp_src = sources["libplacebo"]
+        cb1_src = sources["cb1"]
+        prefixes = {k: Path(v).resolve(strict=True) for k, v in task_data["prefixes"].items()}
+        ff_prefix = prefixes["ffmpeg"]
+        lp_lib = prefixes["libplacebo"] / "lib"
+        hdr_prefix = prefixes["hdr210"]
+        native_prefix = prefixes["mpv-native"]
+        asset_hashes = task_data.get("asset_sha256") or integ["asset_sha256"]
+    else:
+        mpv_src = root / lock["source"]["mpv"]["path"]
+        ff_src = root / lock["source"]["ffmpeg"]["path"]
+        lp_src = root / lock["source"]["libplacebo"]["path"]
+        cb1_src = root / lock["source"]["cb1"]["path"]
+        prefix = out_dir / "prefix"
+        ff_prefix = prefix / "ffmpeg"
+        lp_lib = prefix / "libplacebo/lib"
+        hdr_prefix = prefix / "hdr210"
+        native_prefix = prefix / "mpv-native"
+        asset_hashes = integ["asset_sha256"]
 
     placebo = rt["libplacebo_soname"]
     av_libs = tuple(rt["ffmpeg_sonames"])
@@ -178,7 +209,7 @@ def stage(root: Path, out_dir: Path, dest: Path, patchelf: Path, profile: str):
     menu_dir = mpv_src / "player/hdr210_remote"
     for rel, src_name in ASSETS.items():
         asset_path = menu_dir / src_name
-        require(sha(asset_path) == integ["asset_sha256"][src_name], f"unexpected asset hash: {src_name}")
+        require(sha(asset_path) == asset_hashes[src_name], f"unexpected asset hash: {src_name}")
         for owner in ("portable_config", "etc/mpv"):
             dst = dest / owner / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
@@ -224,6 +255,15 @@ def stage(root: Path, out_dir: Path, dest: Path, patchelf: Path, profile: str):
             reject_private_path(rel)
             files[rel] = sha(p)
 
+    engine_meta = {
+        "mpv-src": task_data["pins"]["mpv-src"] if task_data else lock["source"]["mpv"]["revision"],
+        "ffmpeg": task_data["pins"]["ffmpeg"] if task_data else lock["source"]["ffmpeg"]["revision"],
+        "libplacebo-src": task_data["pins"]["libplacebo-src"] if task_data else lock["source"]["libplacebo"]["revision"],
+        "libplacebo": integ["libplacebo_version"],
+        "cb1": task_data["pins"]["cb1"] if task_data else lock["source"]["cb1"]["revision"],
+        "profile": integ["profile"],
+        "codec_profile": integ["codec_profile"],
+    }
     manifest = {
         "schema": 1,
         "product": "standalone-portable",
@@ -233,28 +273,29 @@ def stage(root: Path, out_dir: Path, dest: Path, patchelf: Path, profile: str):
         "profile": integ["profile"],
         "public_lock_sha256": lock_sha,
         "standalone_profile": profile_signature(PROFILE_NAME),
-        "engine": {
-            "mpv-src": lock["source"]["mpv"]["revision"],
-            "ffmpeg": lock["source"]["ffmpeg"]["revision"],
-            "libplacebo-src": lock["source"]["libplacebo"]["revision"],
-            "libplacebo": integ["libplacebo_version"],
-            "cb1": lock["source"]["cb1"]["revision"],
-            "profile": integ["profile"],
-            "codec_profile": integ["codec_profile"],
-        },
+        "engine": engine_meta,
         "files": files,
     }
+    if task_data:
+        manifest["dev_task"] = task_data["dev_task"]
+        manifest["publishable"] = False
+        manifest["task_contract_sha256"] = task_data["pins"]["contract_sha256"]
     (dest / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    verify(dest, profile)
+    verify(dest, profile, task_contract=task_contract)
 
 
-def verify(root: Path, profile: str, *, check_abi=True):
+def verify(root: Path, profile: str, *, check_abi=True, task_contract: Path | None = None):
     root = root.resolve(strict=True)
     lock, lock_sha = load_lock(profile)
+    task_data = load_task_contract(task_contract)
+    if task_data:
+        require(task_data["profile"] == profile,
+                f"Task contract profile mismatch: {task_data['profile']} != {profile}")
     integ = lock["integration"]
     rt = lock["runtime"]
     placebo = rt["libplacebo_soname"]
     av_libs = tuple(rt["ffmpeg_sonames"])
+    asset_hashes = (task_data.get("asset_sha256") or integ["asset_sha256"]) if task_data else integ["asset_sha256"]
 
     meta = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
     require(
@@ -267,6 +308,18 @@ def verify(root: Path, profile: str, *, check_abi=True):
         and meta.get("standalone_profile") == profile_signature(PROFILE_NAME),
         "Standalone portable manifest identity mismatch",
     )
+    if task_data:
+        require(
+            meta.get("dev_task") == task_data["dev_task"]
+            and meta.get("publishable") is False
+            and meta.get("task_contract_sha256") == task_data["pins"]["contract_sha256"],
+            "Standalone dev task manifest identity mismatch",
+        )
+    else:
+        require(
+            "dev_task" not in meta and meta.get("publishable", True) is True,
+            "Dev task standalone bundle cannot pass baseline verification",
+        )
     files = meta.get("files")
     require(isinstance(files, dict) and files, "Missing standalone file inventory")
 
@@ -303,7 +356,7 @@ def verify(root: Path, profile: str, *, check_abi=True):
         require(re.fullmatch(r"[a-f0-9]{64}", digest) and path.resolve() == path and sha(path) == digest,
                 f"Standalone file hash mismatch: {entry}")
     for rel, src_name in ASSETS.items():
-        expected = integ["asset_sha256"][src_name]
+        expected = asset_hashes[src_name]
         require(files[f"portable_config/{rel}"] == expected and files[f"etc/mpv/{rel}"] == expected,
                 f"Standalone asset hash mismatch: {rel}")
     require((root / "run-mpv.sh").read_bytes() == LAUNCHER and os.access(root / "run-mpv.sh", os.X_OK),
@@ -339,10 +392,12 @@ def verify(root: Path, profile: str, *, check_abi=True):
     check_marker("libavcodec.so.63", "avcodec_dovi_cb1_metadata_abi", ff_abi, True)
     check_marker("libmadvr.so", "hdr210_gpu_cb1_libplacebo_abi", int(rt["hdr210_cb1_libplacebo_abi"], 16), True)
 
+    mpv_sha = (task_data["pins"]["mpv-src"] if task_data else lock["source"]["mpv"]["revision"]).split("-", 1)[0]
+    ff_sha = (task_data["pins"]["ffmpeg"] if task_data else lock["source"]["ffmpeg"]["revision"]).split("-", 1)[0]
     mpv_ver = run_out(root / "bin/mpv", "--version", env=cenv)
     ff_ver = run_out(root / "bin/ffprobe", "-version", env=cenv)
-    require("g" + lock["source"]["mpv"]["revision"][:9] in mpv_ver, "Wrong standalone mpv version")
-    require(lock["source"]["ffmpeg"]["revision"][:8] in mpv_ver and lock["source"]["ffmpeg"]["revision"][:8] in ff_ver,
+    require("g" + mpv_sha[:9] in mpv_ver, "Wrong standalone mpv version")
+    require(ff_sha[:8] in mpv_ver and ff_sha[:8] in ff_ver,
             "Wrong standalone FFmpeg version")
     buildconf = run_out(root / "bin/ffprobe", "-buildconf", env=cenv)
     if profile == "full":
@@ -359,13 +414,16 @@ def verify(root: Path, profile: str, *, check_abi=True):
     else:
         require("--disable-everything" in buildconf and "--enable-bsf=dovi_split" in buildconf,
                 "Standalone QA buildconf mismatch")
-    print(f"Standalone portable mpv ({profile.upper()}) hashes, clean loader, codecs and ABI OK")
+    tag = f"TASK:{task_data['dev_task']}" if task_data else profile.upper()
+    print(f"Standalone portable mpv ({tag}) hashes, clean loader, codecs and ABI OK")
     return meta
 
 
-def smoke(root: Path, profile: str, scratch_parent: Path):
+def smoke(root: Path, profile: str, scratch_parent: Path, task_contract: Path | None = None):
     root = root.resolve(strict=True)
     lock, _ = load_lock(profile)
+    task_data = load_task_contract(task_contract)
+    mpv_sha = (task_data["pins"]["mpv-src"] if task_data else lock["source"]["mpv"]["revision"]).split("-", 1)[0]
     placebo = lock["runtime"]["libplacebo_soname"]
     scratch_parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="standalone-smoke.", dir=scratch_parent) as td:
@@ -441,7 +499,7 @@ def smoke(root: Path, profile: str, scratch_parent: Path):
 
                     until("user-data/hdr210", lambda v: isinstance(v, dict) and v.get("mapping_mode") == "madvr")
                     require(rpc("get_property", "platform") == "linux", "Unexpected mpv platform")
-                    require("g" + lock["source"]["mpv"]["revision"][:9] in (rpc("get_property", "mpv-version") or ""),
+                    require("g" + mpv_sha[:9] in (rpc("get_property", "mpv-version") or ""),
                             "Standalone wrapper launched wrong mpv version")
                     require(Path(rpc("get_property", "options/config-dir")).resolve() == live_root / "portable_config",
                             "Standalone wrapper did not use portable_config")
@@ -470,6 +528,11 @@ def smoke(root: Path, profile: str, scratch_parent: Path):
 
 
 def pack(stage_dir: Path, dist_dir: Path, profile: str) -> Path:
+    require(not os.environ.get("YU_TASK_CONTRACT"),
+            "Refusing to publish standalone archive under YU_TASK_CONTRACT")
+    raw_meta = json.loads((stage_dir / "manifest.json").read_text(encoding="utf-8"))
+    require("dev_task" not in raw_meta and raw_meta.get("publishable", True) is True,
+            "Refusing to publish non-publishable dev task standalone bundle")
     meta = verify(stage_dir, profile, check_abi=True)
     dist_dir.mkdir(parents=True, exist_ok=True)
     mpv_short = meta["engine"]["mpv-src"][:8]
@@ -526,16 +589,19 @@ def main():
     s.add_argument("--dest", type=Path, required=True)
     s.add_argument("--patchelf", type=Path, required=True)
     s.add_argument("--profile", choices=("qa", "full"), default="full")
+    s.add_argument("--task-contract", type=Path)
 
     v = sub.add_parser("verify")
     v.add_argument("stage_dir", type=Path)
     v.add_argument("--profile", choices=("qa", "full"), default="full")
     v.add_argument("--no-abi", action="store_true")
+    v.add_argument("--task-contract", type=Path)
 
     sm = sub.add_parser("smoke")
     sm.add_argument("stage_dir", type=Path)
     sm.add_argument("--profile", choices=("qa", "full"), default="full")
     sm.add_argument("--scratch", type=Path, required=True)
+    sm.add_argument("--task-contract", type=Path)
 
     pk = sub.add_parser("pack")
     pk.add_argument("stage_dir", type=Path)
@@ -544,11 +610,11 @@ def main():
 
     a = p.parse_args()
     if a.cmd == "stage":
-        stage(a.root, a.out_dir, a.dest, a.patchelf, a.profile)
+        stage(a.root, a.out_dir, a.dest, a.patchelf, a.profile, task_contract=a.task_contract)
     elif a.cmd == "verify":
-        verify(a.stage_dir, a.profile, check_abi=not a.no_abi)
+        verify(a.stage_dir, a.profile, check_abi=not a.no_abi, task_contract=a.task_contract)
     elif a.cmd == "smoke":
-        smoke(a.stage_dir, a.profile, a.scratch)
+        smoke(a.stage_dir, a.profile, a.scratch, task_contract=a.task_contract)
     elif a.cmd == "pack":
         pack(a.stage_dir, a.dist_dir, a.profile)
 

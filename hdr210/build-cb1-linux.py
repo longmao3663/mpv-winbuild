@@ -2,11 +2,14 @@
 # SPDX-License-Identifier: MIT
 """Unified Linux x86_64 CB1/native/HDR210 builder (qa / full), standalone stager, P4 cache/budget, and publish gate."""
 import argparse
+from contextlib import contextmanager
+import fcntl
 import hashlib
 import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -173,6 +176,329 @@ def read_key(path: Path) -> str | None:
 def write_key(path: Path, key: str):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(key + "\n", encoding="utf-8")
+
+
+TASK_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,31}$")
+RESERVED_TASK_NAMES = {"baseline", "all", "qa", "full", "tasks", "dist"}
+
+
+@contextmanager
+def acquire_build_lock(root: Path, label: str, *, no_wait: bool = False):
+    lock_file = root / "out/linux-x64/.build.lock"
+    lock_file.parent.mkdir(parents=True, exist_ok=True)
+    fp = lock_file.open("a+", encoding="utf-8")
+    try:
+        try:
+            fcntl.flock(fp.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if no_wait:
+                raise RuntimeError(f"Another build holds {lock_file}; retry later or omit --no-wait")
+            print(f"[queue] waiting for active build lock ({lock_file})...", flush=True)
+            fcntl.flock(fp.fileno(), fcntl.LOCK_EX)
+        fp.seek(0)
+        fp.truncate()
+        fp.write(f"pid={os.getpid()} target={label} ts={int(time.time())}\n")
+        fp.flush()
+        yield lock_file
+    finally:
+        try:
+            fcntl.flock(fp.fileno(), fcntl.LOCK_UN)
+        finally:
+            fp.close()
+
+
+def validate_task_name(name: str) -> str:
+    if not TASK_NAME_RE.fullmatch(name) or name in RESERVED_TASK_NAMES:
+        raise ValueError(
+            f"Invalid task name '{name}': must match ^[a-z0-9][a-z0-9._-]{{0,31}}$ "
+            f"and not be reserved ({sorted(RESERVED_TASK_NAMES)})"
+        )
+    return name
+
+
+def repo_pin_revision(repo: Path) -> str:
+    head = native.out("git", "-C", repo, "rev-parse", "HEAD")
+    diff_bytes = subprocess.check_output(["git", "-C", str(repo), "diff", "HEAD"])
+    untracked = subprocess.check_output(
+        ["git", "-C", str(repo), "ls-files", "--others", "--exclude-standard"], text=True
+    ).splitlines()
+    if not diff_bytes and not untracked:
+        return head
+    h = hashlib.sha256()
+    h.update(diff_bytes)
+    for rel in sorted(untracked):
+        p = repo / rel
+        if p.is_file() and not p.is_symlink():
+            h.update(b"\0UNTRACKED\0" + rel.encode("utf-8") + b"\0")
+            h.update(sha256_file(p).encode("ascii"))
+    return f"{head}-dirty-{h.hexdigest()[:8]}"
+
+
+def hydrate_repo_worktree(kind: str, base_repo: Path, dst: Path, root: Path, lock: dict):
+    """Offline-hydrate submodules/vendored archives inside a newly created worktree."""
+    if kind == "libplacebo":
+        for sub_rel, rev in lock["libplacebo_submodules"].items():
+            sub_src = (base_repo / sub_rel).resolve(strict=True)
+            sub_dst = dst / sub_rel
+            if (sub_dst / ".git").exists():
+                cur = native.out("git", "-C", sub_dst, "rev-parse", "HEAD")
+                dirty = native.out("git", "-C", sub_dst, "status", "--porcelain", "-uno")
+                if cur == rev and not dirty:
+                    continue
+            if sub_dst.exists():
+                shutil.rmtree(sub_dst)
+            sub_dst.parent.mkdir(parents=True, exist_ok=True)
+            run("git", "clone", "--no-checkout", "--local", sub_src, sub_dst)
+            run("git", "-C", sub_dst, "checkout", "--detach", rev)
+    elif kind == "mpv":
+        civet_rev = lock["integration"]["civetweb"]
+        civet_src = (base_repo / "subprojects/cinema-civetweb").resolve(strict=True)
+        civet_dst = dst / "subprojects/cinema-civetweb"
+        need_clone = True
+        if (civet_dst / ".git").exists():
+            cur = native.out("git", "-C", civet_dst, "rev-parse", "HEAD")
+            dirty = native.out("git", "-C", civet_dst, "status", "--porcelain", "-uno")
+            if cur == civet_rev and not dirty:
+                need_clone = False
+        if need_clone:
+            if civet_dst.exists():
+                shutil.rmtree(civet_dst)
+            civet_dst.parent.mkdir(parents=True, exist_ok=True)
+            run("git", "clone", "--no-checkout", "--local", civet_src, civet_dst)
+            run("git", "-C", civet_dst, "checkout", "--detach", civet_rev)
+        pkg_meson = dst / "subprojects/packagefiles/cinema-civetweb/meson.build"
+        if pkg_meson.is_file():
+            shutil.copy2(pkg_meson, civet_dst / "meson.build")
+    elif kind == "yuplayer":
+        mimalloc_src = root / "deps/offline-archives/mimalloc-2.1.2.tar.gz"
+        if mimalloc_src.is_file():
+            mimalloc_dst = dst / "build/linux/x64/release/mimalloc-2.1.2.tar.gz"
+            if not mimalloc_dst.is_file() or mimalloc_dst.stat().st_size != mimalloc_src.stat().st_size:
+                mimalloc_dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(mimalloc_src, mimalloc_dst)
+
+
+def ensure_detached_worktree(base_repo: Path, dst: Path, revision: str, *,
+                             kind: str, root: Path, lock: dict) -> Path:
+    """Create or verify a detached git worktree pinned at an exact commit without touching base_repo."""
+    base_repo = base_repo.resolve(strict=True)
+    if (dst / ".git").exists():
+        try:
+            cur = native.out("git", "-C", dst, "rev-parse", "HEAD")
+            if cur == revision:
+                hydrate_repo_worktree(kind, base_repo, dst, root, lock)
+                return dst
+        except subprocess.CalledProcessError:
+            pass
+    if dst.exists():
+        subprocess.run(["git", "-C", str(base_repo), "worktree", "remove", "--force", str(dst)],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if dst.exists():
+            shutil.rmtree(dst)
+        subprocess.run(["git", "-C", str(base_repo), "worktree", "prune"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    run("git", "-C", base_repo, "worktree", "add", "--detach", dst, revision)
+    hydrate_repo_worktree(kind, base_repo, dst, root, lock)
+    return dst
+
+
+def _baseline_prefix_sentinel(baseline_out: Path, comp: str, lock: dict) -> bool:
+    p = baseline_out / "prefix" / comp
+    if comp == "ffmpeg":
+        return (p / "bin/ffprobe").is_file() and (p / "lib/libavcodec.so.63").is_file()
+    if comp == "libplacebo":
+        return (p / "lib" / lock["runtime"]["libplacebo_soname"]).is_file()
+    if comp == "cb1":
+        return (p / "lib/pkgconfig/dvbridge-core.pc").is_file() and (p / "lib/libdvbridge_core.a").is_file()
+    if comp == "hdr210":
+        return (p / "lib/libmadvr.so").is_file()
+    if comp == "mpv-native":
+        return (p / "bin/mpv").is_file()
+    if comp == "mpv-embedded":
+        return (p / "lib/libmpv.so.2").is_file()
+    return False
+
+
+def load_workspace_manifest(root: Path, task_name: str) -> tuple[Path, dict]:
+    validate_task_name(task_name)
+    ws_path = root / "worktrees" / task_name / "workspace.json"
+    if not ws_path.is_file():
+        raise RuntimeError(f"Task workspace manifest not found: {ws_path}")
+    data = json.loads(ws_path.read_text(encoding="utf-8"))
+    if data.get("schema") != 1 or data.get("task") != task_name:
+        raise RuntimeError(f"Invalid task workspace manifest: {ws_path}")
+    return ws_path, data
+
+
+def resolve_task_context(root: Path, profile: str, task_name: str, lock: dict, *,
+                         hdr210_src: Path | None = None, materialize: bool = True,
+                         reconfigure: bool = False) -> dict:
+    """Resolve layered source paths, DAG rebuild plan, and baseline prefix reuse for a dev task."""
+    ws_path, ws = load_workspace_manifest(root, task_name)
+    baseline_out = (root / "out/linux-x64" / profile).resolve()
+    task_out = (baseline_out / "tasks" / task_name).resolve()
+    base_revs = ws.get("base_revisions", {})
+    priv_revs = ws.get("private_base_revisions", {})
+    overrides = ws.get("overrides", {})
+    priv_overrides = ws.get("private_overrides", {})
+
+    src = {}
+    overridden = {}
+    drifted = {}
+    for repo in ("ffmpeg", "libplacebo", "cb1", "mpv"):
+        base_repo = (root / lock["source"][repo]["path"]).resolve(strict=True)
+        expected_rev = base_revs.get(repo, lock["source"][repo]["revision"])
+        if repo in overrides:
+            src[repo] = (root / overrides[repo]).resolve(strict=True)
+            overridden[repo] = True
+            drifted[repo] = False
+        else:
+            overridden[repo] = False
+            cur_head = native.out("git", "-C", base_repo, "rev-parse", "HEAD")
+            cur_dirty = native.out("git", "-C", base_repo, "status", "--porcelain", "-uno")
+            if cur_head == expected_rev and not cur_dirty:
+                src[repo] = base_repo
+                drifted[repo] = expected_rev != lock["source"][repo]["revision"]
+            else:
+                pinned = task_out / "pinned-src" / repo
+                if materialize:
+                    ensure_detached_worktree(base_repo, pinned, expected_rev, kind=repo, root=root, lock=lock)
+                src[repo] = pinned
+                drifted[repo] = True
+
+    # External private HDR210 source (never hardcoded in public code)
+    if "hdr210" in priv_overrides:
+        eff_hdr_src = (root / priv_overrides["hdr210"]).resolve(strict=True)
+        overridden["hdr210"] = True
+        drifted["hdr210"] = False
+    else:
+        overridden["hdr210"] = False
+        drifted["hdr210"] = False
+        eff_hdr_src = hdr210_src.resolve(strict=True) if hdr210_src else None
+        if eff_hdr_src and priv_revs.get("hdr210"):
+            expected_hdr = priv_revs["hdr210"]
+            cur_head = native.out("git", "-C", eff_hdr_src, "rev-parse", "HEAD")
+            cur_dirty = native.out("git", "-C", eff_hdr_src, "status", "--porcelain", "-uno")
+            if cur_head != expected_hdr or cur_dirty:
+                pinned_hdr = task_out / "pinned-src/hdr210"
+                if materialize:
+                    ensure_detached_worktree(eff_hdr_src, pinned_hdr, expected_hdr, kind="hdr210", root=root, lock=lock)
+                eff_hdr_src = pinned_hdr
+                drifted["hdr210"] = True
+
+    # Application repo (yuplayer): never write into baseline src/yuplayer
+    if "yuplayer" in overrides:
+        app_src = (root / overrides["yuplayer"]).resolve(strict=True)
+        overridden["yuplayer"] = True
+    else:
+        app_src = task_out / "app-src"
+        overridden["yuplayer"] = False
+
+    def can_reuse(comp: str, repo_key: str) -> bool:
+        if reconfigure or overridden[repo_key] or drifted[repo_key]:
+            return False
+        if not _baseline_prefix_sentinel(baseline_out, comp, lock):
+            return False
+        if repo_key in lock["source"]:
+            if base_revs.get(repo_key, lock["source"][repo_key]["revision"]) != lock["source"][repo_key]["revision"]:
+                return False
+        return True
+
+    rebuild = {}
+    rebuild["ffmpeg"] = not can_reuse("ffmpeg", "ffmpeg")
+    rebuild["libplacebo"] = not can_reuse("libplacebo", "libplacebo")
+    rebuild["cb1"] = rebuild["ffmpeg"] or rebuild["libplacebo"] or not can_reuse("cb1", "cb1")
+    rebuild["hdr210"] = rebuild["libplacebo"] or not can_reuse("hdr210", "hdr210")
+    any_dep = rebuild["ffmpeg"] or rebuild["libplacebo"] or rebuild["cb1"] or rebuild["hdr210"]
+    rebuild["mpv-native"] = any_dep or not can_reuse("mpv-native", "mpv")
+    rebuild["mpv-embedded"] = any_dep or not can_reuse("mpv-embedded", "mpv")
+
+    engine_changed = any(rebuild.values())
+    baseline_stage_ok = (
+        (baseline_out / "stage/embedded/fly-perf-mpv.json").is_file()
+        and (baseline_out / "stage/native/manifest.json").is_file()
+    )
+    reuse_baseline_stage = (not engine_changed) and baseline_stage_ok
+
+    prefixes = {}
+    for comp in ("ffmpeg", "libplacebo", "cb1", "hdr210", "mpv-native", "mpv-embedded"):
+        prefixes[comp] = (task_out / "prefix" / comp) if rebuild[comp] else (baseline_out / "prefix" / comp)
+
+    return {
+        "task": task_name,
+        "profile": profile,
+        "workspace_path": ws_path,
+        "workspace": ws,
+        "baseline_out": baseline_out,
+        "task_out": task_out,
+        "src": src,
+        "hdr210_src": eff_hdr_src,
+        "app_src": app_src,
+        "overridden": overridden,
+        "drifted": drifted,
+        "rebuild": rebuild,
+        "engine_changed": engine_changed,
+        "reuse_baseline_stage": reuse_baseline_stage,
+        "prefixes": prefixes,
+        "stage_root": (baseline_out / "stage") if reuse_baseline_stage else (task_out / "stage"),
+        "task_contract_path": (task_out / "task-contract.json") if engine_changed else None,
+    }
+
+
+def write_task_contract(task_ctx: dict, lock: dict) -> Path:
+    """Emit non-publishable dev task contract JSON with real HEAD + dirty fingerprints."""
+    task_out = task_ctx["task_out"]
+    task_out.mkdir(parents=True, exist_ok=True)
+    integ = lock["integration"]
+    src = task_ctx["src"]
+    hdr_src = task_ctx["hdr210_src"]
+
+    if hdr_src and (hdr_src / ".git").exists():
+        hdr_pin = repo_pin_revision(hdr_src)
+    else:
+        base_emb_json = task_ctx["baseline_out"] / "stage/embedded/fly-perf-mpv.json"
+        if base_emb_json.is_file():
+            hdr_pin = json.loads(base_emb_json.read_text(encoding="utf-8"))["hdr210-gpu"]
+        else:
+            raise RuntimeError("Cannot determine hdr210 pin without --hdr210-src or baseline stage/embedded")
+
+    mpv_remote = src["mpv"] / "player/hdr210_remote"
+    asset_sha256 = {
+        name: sha256_file(mpv_remote / name)
+        for name in ("hdr210.lua", "menu.json", "hdr210_profiles.lua", "hdr210_remote.lua")
+    }
+    pins = {
+        "profile": integ["profile"],
+        "codec_profile": integ["codec_profile"],
+        "mpv-src": repo_pin_revision(src["mpv"]),
+        "hdr210-gpu": hdr_pin,
+        "libplacebo": integ["libplacebo_version"],
+        "libplacebo-src": repo_pin_revision(src["libplacebo"]),
+        "ffmpeg": repo_pin_revision(src["ffmpeg"]),
+        "cb1": repo_pin_revision(src["cb1"]),
+        "dev_task": task_ctx["task"],
+        "publishable": "false",
+    }
+    pins["contract_sha256"] = compute_key({"pins": pins, "asset_sha256": asset_sha256})
+
+    sources_map = {k: str(v) for k, v in src.items()}
+    if hdr_src:
+        sources_map["hdr210-gpu"] = str(hdr_src)
+
+    payload = {
+        "schema": 1,
+        "dev_task": task_ctx["task"],
+        "publishable": False,
+        "profile": task_ctx["profile"],
+        "pins": pins,
+        "asset_sha256": asset_sha256,
+        "sources": sources_map,
+        "prefixes": {k: str(v) for k, v in task_ctx["prefixes"].items()},
+    }
+    out_path = task_out / "task-contract.json"
+    out_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return out_path
 
 
 def configure_ccache(root: Path, mode: str, env: dict) -> tuple[Path | None, str]:
@@ -601,18 +927,23 @@ def atomic_swap_dir(src_new: Path, target: Path):
         shutil.rmtree(backup)
 
 
-def stage_sdk(root, out_dir, app_dir, patchelf, profile, env):
+def stage_sdk(root, out_dir, app_dir, patchelf, profile, env, *, task_contract: Path | None = None):
     t0 = time.monotonic()
     sdk_script = (app_dir / "scripts/linux/cb1_sdk.py").resolve(strict=True)
     stage_root = out_dir / "stage"
     stage_root.mkdir(parents=True, exist_ok=True)
     tmp_stage = Path(tempfile.mkdtemp(prefix="stage-new.", dir=out_dir))
+    extra = ["--task-contract", str(task_contract)] if task_contract else []
     try:
         run("python3", "-B", sdk_script, "stage", root, tmp_stage, patchelf.resolve(strict=True),
-            "--out-dir", out_dir, "--profile", profile, env=env)
+            "--out-dir", out_dir, "--profile", profile, *extra, env=env)
         clean = clean_loader_env(env)
-        run("python3", "-B", sdk_script, "verify", tmp_stage / "embedded", "embedded", "--profile", profile, env=clean)
-        run("python3", "-B", sdk_script, "verify", tmp_stage / "native", "native", "--profile", profile, env=clean)
+        if task_contract:
+            clean["YU_TASK_CONTRACT"] = str(task_contract)
+        run("python3", "-B", sdk_script, "verify", tmp_stage / "embedded", "embedded",
+            "--profile", profile, *extra, env=clean)
+        run("python3", "-B", sdk_script, "verify", tmp_stage / "native", "native",
+            "--profile", profile, *extra, env=clean)
     except Exception:
         shutil.rmtree(tmp_stage, ignore_errors=True)
         raise
@@ -622,21 +953,24 @@ def stage_sdk(root, out_dir, app_dir, patchelf, profile, env):
     print(f"Staged and verified {profile.upper()} embedded/native SDKs at {stage_root} ({time.monotonic() - t0:.2f}s)")
 
 
-def stage_standalone(root, out_dir, patchelf, profile, env):
+def stage_standalone(root, out_dir, patchelf, profile, env, *, task_contract: Path | None = None):
     t0 = time.monotonic()
     standalone_script = (HERE / "linux_cb1_standalone.py").resolve(strict=True)
     stage_root = out_dir / "stage"
     stage_root.mkdir(parents=True, exist_ok=True)
     tmp_parent = Path(tempfile.mkdtemp(prefix="standalone-new.", dir=out_dir))
     tmp_dest = tmp_parent / "standalone"
+    extra = ["--task-contract", str(task_contract)] if task_contract else []
     try:
         run("python3", "-B", standalone_script, "stage",
             "--root", root, "--out-dir", out_dir, "--dest", tmp_dest,
-            "--patchelf", patchelf.resolve(strict=True), "--profile", profile, env=env)
+            "--patchelf", patchelf.resolve(strict=True), "--profile", profile, *extra, env=env)
         clean = clean_loader_env(env)
-        run("python3", "-B", standalone_script, "verify", tmp_dest, "--profile", profile, env=clean)
+        if task_contract:
+            clean["YU_TASK_CONTRACT"] = str(task_contract)
+        run("python3", "-B", standalone_script, "verify", tmp_dest, "--profile", profile, *extra, env=clean)
         run("python3", "-B", standalone_script, "smoke", tmp_dest,
-            "--profile", profile, "--scratch", out_dir / "tmp", env=clean)
+            "--profile", profile, "--scratch", out_dir / "tmp", *extra, env=clean)
     except Exception:
         shutil.rmtree(tmp_parent, ignore_errors=True)
         raise
@@ -674,14 +1008,31 @@ def _switch_flutter_build_cache(root: Path, app_dir: Path, profile: str):
     (live_build / marker_name).write_text(profile + "\n", encoding="utf-8")
 
 
-def build_app(root, out_dir, src_mpv, app_dir, pub_cache, profile, lock_path, jobs):
+def build_app(root, out_dir, src_mpv, app_dir, pub_cache, profile, lock_path, jobs, *,
+              stage_dir: Path | None = None, task_ctx: dict | None = None):
     t0 = time.monotonic()
     app_dir = app_dir.resolve(strict=True)
     contract_script = (app_dir / "scripts/linux/cb1_contract.py").resolve(strict=True)
     sdk_script = (app_dir / "scripts/linux/cb1_sdk.py").resolve(strict=True)
-    run("python3", "-B", contract_script, "check", "--profile", profile, "--build-lock", lock_path)
+    task_contract = task_ctx["task_contract_path"] if task_ctx else None
 
-    _switch_flutter_build_cache(root, app_dir, profile)
+    if task_ctx:
+        # Task worktrees keep their own private build/ directory (never touch baseline flutter-build cache).
+        mimalloc_src = root / "deps/offline-archives/mimalloc-2.1.2.tar.gz"
+        if mimalloc_src.is_file():
+            mimalloc_dst = app_dir / "build/linux/x64/release/mimalloc-2.1.2.tar.gz"
+            if not mimalloc_dst.is_file() or mimalloc_dst.stat().st_size != mimalloc_src.stat().st_size:
+                mimalloc_dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(mimalloc_src, mimalloc_dst)
+        if task_contract:
+            dart_target = app_dir / "lib/services/player/linux_cb1_contract.g.dart"
+            run("python3", "-B", contract_script, "generate", "--profile", profile,
+                "--task-contract", task_contract, "--output", dart_target)
+        else:
+            run("python3", "-B", contract_script, "check", "--profile", profile, "--build-lock", lock_path)
+    else:
+        run("python3", "-B", contract_script, "check", "--profile", profile, "--build-lock", lock_path)
+        _switch_flutter_build_cache(root, app_dir, profile)
 
     ui_tools = (root / "deps/toolchains/ui").resolve(strict=True)
     ui_sysroot = (ui_tools / "sysroot").resolve(strict=True)
@@ -689,7 +1040,7 @@ def build_app(root, out_dir, src_mpv, app_dir, pub_cache, profile, lock_path, jo
     app_home = tmp_dir / "flutter-home"
     for d in (tmp_dir, app_home, app_home / ".config", app_home / ".cache", app_home / ".local/share"):
         d.mkdir(parents=True, exist_ok=True)
-    stage_dir = (out_dir / "stage").resolve(strict=True)
+    eff_stage_dir = (stage_dir or (out_dir / "stage")).resolve(strict=True)
     profile_key = f"cb1-dv-{profile}"
 
     app_env = os.environ.copy()
@@ -718,12 +1069,16 @@ def build_app(root, out_dir, src_mpv, app_dir, pub_cache, profile, lock_path, jo
     ])
     app_env["PKG_CONFIG_SYSROOT_DIR"] = str(ui_sysroot)
     app_env["LIBRARY_PATH"] = str(ui_sysroot / "usr/lib/x86_64-linux-gnu")
-    app_env["FLY_PERF_MPV_DIR"] = str(stage_dir / "embedded")
-    app_env["FLY_HDR210_VULKAN_RUNTIME"] = str(stage_dir / "native")
+    app_env["FLY_PERF_MPV_DIR"] = str(eff_stage_dir / "embedded")
+    app_env["FLY_HDR210_VULKAN_RUNTIME"] = str(eff_stage_dir / "native")
     app_env["FLY_MPV_PROFILE"] = profile_key
     app_env["FLY_PERF_MPV_SOURCE_DIR"] = str(src_mpv.resolve(strict=True))
     app_env["CMAKE_BUILD_PARALLEL_LEVEL"] = str(jobs)
     app_env["TMPDIR"] = str(tmp_dir)
+    if task_contract:
+        app_env["YU_TASK_CONTRACT"] = str(task_contract)
+    else:
+        app_env.pop("YU_TASK_CONTRACT", None)
     if pub_cache:
         pub_cache_resolved = pub_cache.resolve(strict=True)
         app_env["PUB_CACHE"] = str(pub_cache_resolved)
@@ -744,21 +1099,40 @@ def build_app(root, out_dir, src_mpv, app_dir, pub_cache, profile, lock_path, jo
 
     bundle = (app_dir / "build/linux/x64/release/bundle").resolve(strict=True)
     clean = clean_loader_env(app_env)
-    run("python3", "-B", sdk_script, "verify", bundle, "installed", "--profile", profile, env=clean)
-    run("python3", "-B", sdk_script, "verify", bundle / "data/hdr210-vulkan", "native", "--profile", profile, env=clean)
+    extra = ["--task-contract", str(task_contract)] if task_contract else []
+    if task_contract:
+        clean["YU_TASK_CONTRACT"] = str(task_contract)
+    run("python3", "-B", sdk_script, "verify", bundle, "installed", "--profile", profile, *extra, env=clean)
+    run("python3", "-B", sdk_script, "verify", bundle / "data/hdr210-vulkan", "native",
+        "--profile", profile, *extra, env=clean)
 
     tmp_app = Path(tempfile.mkdtemp(prefix="app-new.", dir=out_dir))
     app_copy = tmp_app / "app"
     shutil.copytree(bundle, app_copy, symlinks=True)
+    if task_ctx:
+        marker_payload = {
+            "schema": 1,
+            "dev_task": task_ctx["task"],
+            "publishable": False,
+            "profile": profile,
+            "engine_changed": task_ctx["engine_changed"],
+            "overrides": task_ctx["workspace"].get("overrides", {}),
+            "private_overrides": task_ctx["workspace"].get("private_overrides", {}),
+        }
+        (app_copy / ".yu-dev-task.json").write_text(
+            json.dumps(marker_payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
     try:
-        run("python3", "-B", sdk_script, "verify", app_copy, "installed", "--profile", profile, env=clean)
-        run("python3", "-B", sdk_script, "verify", app_copy / "data/hdr210-vulkan", "native", "--profile", profile, env=clean)
+        run("python3", "-B", sdk_script, "verify", app_copy, "installed", "--profile", profile, *extra, env=clean)
+        run("python3", "-B", sdk_script, "verify", app_copy / "data/hdr210-vulkan", "native",
+            "--profile", profile, *extra, env=clean)
     except Exception:
         shutil.rmtree(tmp_app, ignore_errors=True)
         raise
     atomic_swap_dir(app_copy, out_dir / "app")
     shutil.rmtree(tmp_app, ignore_errors=True)
-    print(f"Built and verified YU Player ({profile.upper()}) at {out_dir / 'app/fly_narwhal'} ({time.monotonic() - t0:.2f}s)")
+    tag = f"TASK:{task_ctx['task']}" if task_ctx else profile.upper()
+    print(f"Built and verified YU Player ({tag}) at {out_dir / 'app/fly_narwhal'} ({time.monotonic() - t0:.2f}s)")
 
 
 def publish_artifacts(root, out_dir, app_dir, profile, lock_path, lock, targets, hdr210_src=None, allow_dirty=False):
@@ -862,12 +1236,19 @@ def main():
     p.add_argument("--publish", action="store_true", help="when --stage all --profile full, also run publish gate")
     p.add_argument("--publish-targets", default="app,standalone",
                    help="comma-separated publish targets: app,standalone (default: both)")
+    p.add_argument("--task", help="isolated dev task name under worktrees/<task>/workspace.json (non-publishable)")
+    p.add_argument("--ui-only", action="store_true",
+                   help="shortcut: only build/verify Flutter UI app against existing/baseline SDKs")
+    p.add_argument("--no-wait", action="store_true",
+                   help="fail fast if another build holds out/linux-x64/.build.lock instead of queuing")
     p.add_argument("--allow-dirty", action="store_true",
                    help="bypass git clean check during publish dry-run (never for formal releases)")
     p.add_argument("--run-core-tests", action="store_true", help="run complete CB1 test suite")
     a = p.parse_args()
     if a.jobs < 0:
         p.error("jobs must be >= 0 (0 = auto)")
+    if a.task and (a.publish or a.stage == "publish"):
+        p.error("Formal --publish is strictly forbidden for --task dev builds; merge into clean baseline first")
 
     t_total = time.monotonic()
     jobs, cpus, mem_gib = resolve_global_jobs(a.jobs if a.jobs > 0 else None)
@@ -875,129 +1256,211 @@ def main():
     root = a.root.resolve(strict=True)
     lock_path, lock, ff_options = load_profile_lock(a.profile)
     integration = lock["integration"]
-    src = check_source(root, lock)
 
-    out_dir = a.out_dir.resolve() if a.out_dir else (root / "out/linux-x64" / a.profile)
-    build = out_dir / "build"
-    prefix = out_dir / "prefix"
-    for path in (out_dir, build, prefix, out_dir / "tmp"):
-        path.mkdir(parents=True, exist_ok=True)
+    lock_label = f"{a.profile}:task:{a.task}" if a.task else f"{a.profile}:baseline"
+    with acquire_build_lock(root, lock_label, no_wait=a.no_wait):
+        task_ctx = None
+        if a.task:
+            task_ctx = resolve_task_context(
+                root, a.profile, a.task, lock,
+                hdr210_src=a.hdr210_src, materialize=True, reconfigure=a.reconfigure,
+            )
+            src = task_ctx["src"]
+            out_dir = a.out_dir.resolve() if a.out_dir else task_ctx["task_out"]
+            eff_hdr_src = task_ctx["hdr210_src"]
+            ff = task_ctx["prefixes"]["ffmpeg"]
+            lp = task_ctx["prefixes"]["libplacebo"]
+            core = task_ctx["prefixes"]["cb1"]
+            hdr = a.hdr210_sdk.resolve() if a.hdr210_sdk else task_ctx["prefixes"]["hdr210"]
+            mpv_native = task_ctx["prefixes"]["mpv-native"]
+            mpv_embedded = task_ctx["prefixes"]["mpv-embedded"]
+            stage_root = task_ctx["stage_root"]
+        else:
+            src = check_source(root, lock)
+            out_dir = a.out_dir.resolve() if a.out_dir else (root / "out/linux-x64" / a.profile)
+            eff_hdr_src = a.hdr210_src
+            prefix = out_dir / "prefix"
+            ff = prefix / "ffmpeg"
+            lp = prefix / "libplacebo"
+            core = prefix / "cb1"
+            hdr = a.hdr210_sdk.resolve() if a.hdr210_sdk else (prefix / "hdr210")
+            mpv_native = prefix / "mpv-native"
+            mpv_embedded = prefix / "mpv-embedded"
+            stage_root = out_dir / "stage"
 
-    ff = prefix / "ffmpeg"
-    lp = prefix / "libplacebo"
-    core = prefix / "cb1"
-    hdr = a.hdr210_sdk.resolve() if a.hdr210_sdk else (prefix / "hdr210")
-    mpv_native = prefix / "mpv-native"
-    mpv_embedded = prefix / "mpv-embedded"
+        build = out_dir / "build"
+        prefix = out_dir / "prefix"
+        for path in (out_dir, build, prefix, out_dir / "tmp"):
+            path.mkdir(parents=True, exist_ok=True)
 
-    tc = root / "deps/toolchains"
-    vulkan_sdk = a.vulkan_sdk or first_existing(tc / "vulkan/sdkroot")
-    compiler_sdk = a.compiler_sdk or first_existing(tc / "vulkan/sdk")
-    stock_ff_inc = a.stock_ffmpeg_include or first_existing(
-        root / "deps/stock-abi-headers/ffmpeg/include",
-        root / "deps/ffmpeg/include",
-    )
-    rpath_link = a.rpath_link or first_existing(tc / "mpv/sysroot/usr/lib/x86_64-linux-gnu")
-    dxc = a.dxc or first_existing(tc / "vulkan/dxc/bin/dxc")
-    spirv_val = a.spirv_val or first_existing(tc / "vulkan/sdk/usr/bin/spirv-val")
-    spirv_dis = a.spirv_dis or first_existing(tc / "vulkan/sdk/usr/bin/spirv-dis")
-    app_dir = a.app_dir or (root / "src/yuplayer")
-    patchelf = a.patchelf or first_existing(
-        tc / "host-tools/bin/patchelf",
-        shutil.which("patchelf"),
-    )
-    pub_cache = a.pub_cache or first_existing(root / "deps/pub-cache")
+        tc = root / "deps/toolchains"
+        vulkan_sdk = a.vulkan_sdk or first_existing(tc / "vulkan/sdkroot")
+        compiler_sdk = a.compiler_sdk or first_existing(tc / "vulkan/sdk")
+        stock_ff_inc = a.stock_ffmpeg_include or first_existing(
+            root / "deps/stock-abi-headers/ffmpeg/include",
+            root / "deps/ffmpeg/include",
+        )
+        rpath_link = a.rpath_link or first_existing(tc / "mpv/sysroot/usr/lib/x86_64-linux-gnu")
+        dxc = a.dxc or first_existing(tc / "vulkan/dxc/bin/dxc")
+        spirv_val = a.spirv_val or first_existing(tc / "vulkan/sdk/usr/bin/spirv-val")
+        spirv_dis = a.spirv_dis or first_existing(tc / "vulkan/sdk/usr/bin/spirv-dis")
+        patchelf = a.patchelf or first_existing(
+            tc / "host-tools/bin/patchelf",
+            shutil.which("patchelf"),
+        )
+        pub_cache = a.pub_cache or first_existing(root / "deps/pub-cache")
 
-    vk_headers = src["libplacebo"] / "3rdparty/Vulkan-Headers/include"
-    env = configure_engine_env(root, out_dir, ff, lp, core, hdr if hdr.exists() else None, rpath_link)
-    ccache_bin, ccache_status = configure_ccache(root, a.ccache, env)
-    shader_cache = not a.no_shader_cache
-    print(f"[budget] profile={a.profile} host={cpus}CPU/{mem_gib:.1f}GiB global_jobs={jobs} "
-          f"ccache={ccache_status} spirv_cache={'on' if shader_cache else 'off'}")
+        if task_ctx:
+            app_dir = a.app_dir.resolve() if a.app_dir else task_ctx["app_src"]
+            base_sdk_scripts_dir = (
+                app_dir if task_ctx["overridden"]["yuplayer"] else (root / "src/yuplayer")
+            )
+        else:
+            app_dir = a.app_dir or (root / "src/yuplayer")
+            base_sdk_scripts_dir = app_dir
 
-    publish_targets = [t.strip() for t in a.publish_targets.split(",") if t.strip()]
-    if not set(publish_targets) <= {"app", "standalone"} or not publish_targets:
-        p.error("--publish-targets must be a subset of app,standalone")
+        vk_headers = src["libplacebo"] / "3rdparty/Vulkan-Headers/include"
+        env = configure_engine_env(root, out_dir, ff, lp, core, hdr if hdr.exists() else None, rpath_link)
+        ccache_bin, ccache_status = configure_ccache(root, a.ccache, env)
+        shader_cache = not a.no_shader_cache
+        target_tag = f"task:{a.task}" if a.task else "baseline"
+        print(f"[budget] target={target_tag} profile={a.profile} host={cpus}CPU/{mem_gib:.1f}GiB "
+              f"global_jobs={jobs} ccache={ccache_status} spirv_cache={'on' if shader_cache else 'off'}")
 
-    if a.stage == "all":
-        stages = ["deps", "core", *(["hdr210"] if a.hdr210_src else []), "mpv", "embedded", "preflight", "stage"]
-        if a.profile == "full":
-            stages.append("standalone")
-        if not a.skip_app:
-            stages.append("app")
-        if a.publish:
-            stages.append("publish")
-    else:
-        stages = [a.stage]
+        publish_targets = [t.strip() for t in a.publish_targets.split(",") if t.strip()]
+        if not set(publish_targets) <= {"app", "standalone"} or not publish_targets:
+            p.error("--publish-targets must be a subset of app,standalone")
 
-    for st in stages:
-        if st == "deps":
-            build_ffmpeg(src["ffmpeg"], build / "ffmpeg", ff, vk_headers, ff_options, jobs, env,
-                         sysroot=first_existing(tc / "mpv/sysroot"), ccache_bin=ccache_bin,
-                         reconfigure=a.reconfigure)
-            build_libplacebo(src["libplacebo"], build / "libplacebo", lp, vk_headers, vulkan_sdk,
-                             compiler_sdk, lock["libplacebo_submodules"], jobs, env,
-                             ccache_bin=ccache_bin, reconfigure=a.reconfigure)
-            print(f"CB1 {a.profile.upper()} FFmpeg and libplacebo ready.")
-        elif st == "libplacebo":
-            build_libplacebo(src["libplacebo"], build / "libplacebo", lp, vk_headers, vulkan_sdk,
-                             compiler_sdk, lock["libplacebo_submodules"], jobs, env,
-                             ccache_bin=ccache_bin, reconfigure=a.reconfigure)
-            print(f"CB1 {a.profile.upper()} libplacebo ready.")
-        elif st == "core":
-            if not stock_ff_inc:
-                p.error("--stock-ffmpeg-include required")
-            build_cb1_core(src["cb1"], build / "cb1", core, ff, lp, stock_ff_inc, jobs, a.run_core_tests, env,
-                           ccache_bin=ccache_bin, reconfigure=a.reconfigure)
-            print(f"Core SDK ready ({a.profile.upper()}).")
-        elif st == "hdr210":
-            if not a.hdr210_src:
-                p.error("--hdr210-src required for --stage hdr210")
-            if not (dxc and spirv_val and spirv_dis):
-                p.error("--dxc, --spirv-val, and --spirv-dis required for --stage hdr210")
-            build_hdr210(root, a.hdr210_src, build / "hdr210", hdr, lp, vk_headers, dxc, spirv_val, spirv_dis,
-                         jobs, env, ccache_bin=ccache_bin, shader_cache=shader_cache, reconfigure=a.reconfigure)
-            prepend_env_paths(env, "LD_LIBRARY_PATH", [hdr / "lib"])
-            print(f"External HDR210 SDK ready at {hdr}")
-        elif st in ("mpv", "embedded", "preflight"):
-            if not hdr.exists():
-                p.error(f"HDR210 SDK not found at {hdr}; pass --hdr210-sdk or build --stage hdr210 first")
-            prepend_env_paths(env, "LD_LIBRARY_PATH", [hdr / "lib"])
-            check = [
-                "python3", "-B", HERE / "check-cb1-linux.py",
-                "--ffmpeg-lib", ff / "lib",
-                "--placebo-lib", lp / "lib",
-                "--hdr210-lib", hdr / "lib",
-                "--ffmpeg", ff / "bin/ffmpeg",
-            ]
-            run(*check, "--deps-only", env=env)
-            if st == "mpv":
-                build_mpv_variant(src["mpv"], build / "mpv-native", mpv_native, ff, lp, core, hdr, rpath_link,
-                                  False, jobs, env, integration, ff_bin=ff / "bin",
-                                  ccache_bin=ccache_bin, reconfigure=a.reconfigure)
-            elif st == "embedded":
-                build_mpv_variant(src["mpv"], build / "mpv-embedded", mpv_embedded, ff, lp, core, hdr, rpath_link,
-                                  True, jobs, env, integration, ff_bin=ff / "bin",
-                                  ccache_bin=ccache_bin, reconfigure=a.reconfigure)
-            if st in ("mpv", "preflight"):
-                run(*check, "--mpv", build / "mpv-native/mpv", "--libmpv", build / "mpv-native/libmpv.so.2.7.0", env=env)
-            if st == "preflight" and (build / "mpv-embedded/libmpv.so.2.7.0").exists():
-                run(*check, "--mpv", build / "mpv-native/mpv", "--libmpv", build / "mpv-embedded/libmpv.so.2.7.0", env=env)
-        elif st == "stage":
-            if not patchelf:
-                p.error("--patchelf required for --stage stage")
-            prepend_env_paths(env, "LD_LIBRARY_PATH", [hdr / "lib"])
-            stage_sdk(root, out_dir, app_dir, patchelf, a.profile, env)
-        elif st == "standalone":
-            if not patchelf:
-                p.error("--patchelf required for --stage standalone")
-            prepend_env_paths(env, "LD_LIBRARY_PATH", [hdr / "lib"])
-            stage_standalone(root, out_dir, patchelf, a.profile, env)
-        elif st == "app":
-            build_app(root, out_dir, src["mpv"], app_dir, pub_cache, a.profile, lock_path, jobs)
-        elif st == "publish":
-            publish_artifacts(root, out_dir, app_dir, a.profile, lock_path, lock,
-                              publish_targets, hdr210_src=a.hdr210_src, allow_dirty=a.allow_dirty)
+        if a.ui_only:
+            if task_ctx and task_ctx["engine_changed"]:
+                p.error(
+                    f"--ui-only cannot be used on task '{a.task}' because engine repos are modified; "
+                    "run full task build instead"
+                )
+            stages = ["app"]
+        elif a.stage == "all":
+            if task_ctx:
+                rb = task_ctx["rebuild"]
+                stages = []
+                if rb["ffmpeg"] or rb["libplacebo"]:
+                    stages.append("deps")
+                if rb["cb1"]:
+                    stages.append("core")
+                if rb["hdr210"]:
+                    stages.append("hdr210")
+                if rb["mpv-native"]:
+                    stages.append("mpv")
+                if rb["mpv-embedded"]:
+                    stages.append("embedded")
+                if task_ctx["engine_changed"]:
+                    stages.extend(["preflight", "stage"])
+                    if a.profile == "full":
+                        stages.append("standalone")
+                elif not task_ctx["reuse_baseline_stage"]:
+                    stages.append("stage")
+                if not a.skip_app:
+                    stages.append("app")
+            else:
+                stages = ["deps", "core", *(["hdr210"] if eff_hdr_src else []), "mpv", "embedded", "preflight", "stage"]
+                if a.profile == "full":
+                    stages.append("standalone")
+                if not a.skip_app:
+                    stages.append("app")
+                if a.publish:
+                    stages.append("publish")
+        else:
+            stages = [a.stage]
+
+        task_contract_path = None
+        if task_ctx and task_ctx["engine_changed"]:
+            task_contract_path = write_task_contract(task_ctx, lock)
+            task_ctx["task_contract_path"] = task_contract_path
+
+        for st in stages:
+            if st == "deps":
+                if not task_ctx or task_ctx["rebuild"]["ffmpeg"]:
+                    build_ffmpeg(src["ffmpeg"], build / "ffmpeg", ff, vk_headers, ff_options, jobs, env,
+                                 sysroot=first_existing(tc / "mpv/sysroot"), ccache_bin=ccache_bin,
+                                 reconfigure=a.reconfigure)
+                else:
+                    print(f"[p4.5-reuse] ffmpeg prefix reused from baseline ({ff})")
+                if not task_ctx or task_ctx["rebuild"]["libplacebo"]:
+                    build_libplacebo(src["libplacebo"], build / "libplacebo", lp, vk_headers, vulkan_sdk,
+                                     compiler_sdk, lock["libplacebo_submodules"], jobs, env,
+                                     ccache_bin=ccache_bin, reconfigure=a.reconfigure)
+                else:
+                    print(f"[p4.5-reuse] libplacebo prefix reused from baseline ({lp})")
+                print(f"CB1 {a.profile.upper()} FFmpeg and libplacebo ready.")
+            elif st == "libplacebo":
+                build_libplacebo(src["libplacebo"], build / "libplacebo", lp, vk_headers, vulkan_sdk,
+                                 compiler_sdk, lock["libplacebo_submodules"], jobs, env,
+                                 ccache_bin=ccache_bin, reconfigure=a.reconfigure)
+                print(f"CB1 {a.profile.upper()} libplacebo ready.")
+            elif st == "core":
+                if not stock_ff_inc:
+                    p.error("--stock-ffmpeg-include required")
+                build_cb1_core(src["cb1"], build / "cb1", core, ff, lp, stock_ff_inc, jobs, a.run_core_tests, env,
+                               ccache_bin=ccache_bin, reconfigure=a.reconfigure)
+                print(f"Core SDK ready ({a.profile.upper()}).")
+            elif st == "hdr210":
+                if not eff_hdr_src:
+                    p.error("--hdr210-src required for --stage hdr210")
+                if not (dxc and spirv_val and spirv_dis):
+                    p.error("--dxc, --spirv-val, and --spirv-dis required for --stage hdr210")
+                build_hdr210(root, eff_hdr_src, build / "hdr210", hdr, lp, vk_headers, dxc, spirv_val, spirv_dis,
+                             jobs, env, ccache_bin=ccache_bin, shader_cache=shader_cache, reconfigure=a.reconfigure)
+                prepend_env_paths(env, "LD_LIBRARY_PATH", [hdr / "lib"])
+                print(f"External HDR210 SDK ready at {hdr}")
+            elif st in ("mpv", "embedded", "preflight"):
+                if not hdr.exists():
+                    p.error(f"HDR210 SDK not found at {hdr}; pass --hdr210-sdk or build --stage hdr210 first")
+                prepend_env_paths(env, "LD_LIBRARY_PATH", [hdr / "lib"])
+                check = [
+                    "python3", "-B", HERE / "check-cb1-linux.py",
+                    "--ffmpeg-lib", ff / "lib",
+                    "--placebo-lib", lp / "lib",
+                    "--hdr210-lib", hdr / "lib",
+                    "--ffmpeg", ff / "bin/ffmpeg",
+                ]
+                run(*check, "--deps-only", env=env)
+                if st == "mpv":
+                    build_mpv_variant(src["mpv"], build / "mpv-native", mpv_native, ff, lp, core, hdr, rpath_link,
+                                      False, jobs, env, integration, ff_bin=ff / "bin",
+                                      ccache_bin=ccache_bin, reconfigure=a.reconfigure)
+                elif st == "embedded":
+                    build_mpv_variant(src["mpv"], build / "mpv-embedded", mpv_embedded, ff, lp, core, hdr, rpath_link,
+                                      True, jobs, env, integration, ff_bin=ff / "bin",
+                                      ccache_bin=ccache_bin, reconfigure=a.reconfigure)
+                if st in ("mpv", "preflight"):
+                    run(*check, "--mpv", build / "mpv-native/mpv", "--libmpv", build / "mpv-native/libmpv.so.2.7.0", env=env)
+                if st == "preflight" and (build / "mpv-embedded/libmpv.so.2.7.0").exists():
+                    run(*check, "--mpv", build / "mpv-native/mpv", "--libmpv", build / "mpv-embedded/libmpv.so.2.7.0", env=env)
+            elif st == "stage":
+                if not patchelf:
+                    p.error("--patchelf required for --stage stage")
+                prepend_env_paths(env, "LD_LIBRARY_PATH", [hdr / "lib"])
+                stage_sdk(root, out_dir, base_sdk_scripts_dir, patchelf, a.profile, env,
+                          task_contract=task_contract_path)
+            elif st == "standalone":
+                if not patchelf:
+                    p.error("--patchelf required for --stage standalone")
+                prepend_env_paths(env, "LD_LIBRARY_PATH", [hdr / "lib"])
+                stage_standalone(root, out_dir, patchelf, a.profile, env,
+                                 task_contract=task_contract_path)
+            elif st == "app":
+                if task_ctx and not task_ctx["overridden"]["yuplayer"]:
+                    base_app_repo = (root / "src/yuplayer").resolve(strict=True)
+                    base_app_rev = task_ctx["workspace"].get("base_revisions", {}).get(
+                        "yuplayer", native.out("git", "-C", base_app_repo, "rev-parse", "HEAD")
+                    )
+                    ensure_detached_worktree(
+                        base_app_repo, app_dir, base_app_rev, kind="yuplayer", root=root, lock=lock
+                    )
+                build_app(root, out_dir, src["mpv"], app_dir, pub_cache, a.profile, lock_path, jobs,
+                          stage_dir=stage_root, task_ctx=task_ctx)
+            elif st == "publish":
+                publish_artifacts(root, out_dir, app_dir, a.profile, lock_path, lock,
+                                  publish_targets, hdr210_src=eff_hdr_src, allow_dirty=a.allow_dirty)
 
     print(f"[timing] total elapsed: {time.monotonic() - t_total:.2f}s")
 
