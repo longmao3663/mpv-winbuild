@@ -108,6 +108,17 @@ def build(root,out,a,heads):
         go(ninja,"-C",lpb,"-j",a.jobs,"install")
         lp=fresh;bins.insert(0,lp/"bin");env["PATH"]=str(lp/"bin")+os.pathsep+env["PATH"]
         env["PKG_CONFIG_PATH"]=str(lp/"lib/pkgconfig")+os.pathsep+env["PKG_CONFIG_PATH"];env["PKG_CONFIG_LIBDIR"]=env["PKG_CONFIG_PATH"]
+        if a.source_ffmpeg:
+            bash=regular(Path(a.msys_root).resolve()/"usr/bin/bash.exe")
+            make=up.parent/"msys-tools/usr/bin/make.exe"
+            if not make.is_file():make=regular(bash.with_name("make.exe"))
+            nasm=tool("nasm.exe"); ff=prefix/"ffmpeg"; ffb=job/"ffmpeg";ffb.mkdir()
+            child=env.copy();child["MSYSTEM"]="UCRT64";child["CHERE_INVOKING"]="1"
+            run([bash,"--noprofile","--norc",F.with_name("windows_ffmpeg.sh").as_posix(),src/"ffmpeg",ff,up,lp,gcc.parent,make,nasm.parent,a.jobs],child,log,ffb)
+            bins.insert(0,ff/"bin");env["PATH"]=str(ff/"bin")+os.pathsep+env["PATH"]
+            env["PKG_CONFIG_PATH"]=str(ff/"lib/pkgconfig")+os.pathsep+env["PKG_CONFIG_PATH"];env["PKG_CONFIG_LIBDIR"]=env["PKG_CONFIG_PATH"]
+            receipt["rebuilt"].insert(1,"ffmpeg");receipt["reused"].remove("FFmpeg development libraries")
+            receipt["ffmpeg_from_source"]={"revision":heads["ffmpeg"],"configure_script_sha256":digest(F.with_name("windows_ffmpeg.sh")),"compiler_sha256":digest(gcc),"make_sha256":digest(make),"nasm_sha256":digest(nasm)}
         cm("hdr210",src/"hdr210-gpu",hdr,f"-DPython3_EXECUTABLE={sys.executable}",f"-DLIBPLACEBO_SDK={lp}",
            "-DHDR210_ENABLE_D3D11=ON","-DHDR210_ENABLE_VULKAN=ON",f"-DHDR210_DXC_EXECUTABLE={regular(deps/'dxc/bin/x64/dxc.exe')}",
            f"-DHDR210_SPIRV_VAL_EXECUTABLE={regular(up/'bin/spirv-val.exe')}",f"-DHDR210_SPIRV_DIS_EXECUTABLE={regular(up/'bin/spirv-dis.exe')}",
@@ -193,7 +204,7 @@ def main():
         if name=="app":
             s.add_argument("--native",action="store_true",help="stage and verify the latest independently source-built native engine in a separate developer runtime");s.add_argument("--sdk-archive",required=True);s.add_argument("--sdk-lock");s.add_argument("--pub-cache",required=True)
         if name=="build":
-            s.add_argument("--reuse-root",required=True);s.add_argument("--gcc",required=True);s.add_argument("--jobs",type=int,default=4)
+            s.add_argument("--source-ffmpeg",action="store_true",help="also compile current FFmpeg from source; retain the provisioned libbluray ABI");s.add_argument("--msys-root",default="C:/msys64");s.add_argument("--reuse-root",required=True);s.add_argument("--gcc",required=True);s.add_argument("--jobs",type=int,default=4)
     a=parser.parse_args()
     if not a.root:parser.error("pass --root <workspace> before the subcommand")
     root=a.root.resolve(strict=True);out=inside(root,"out/windows-x64/qa")

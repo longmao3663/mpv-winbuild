@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Workspace-owned MSYS2 build, no downloads, runs outside source checkout.
+set -euo pipefail
+src=$(cygpath -au "$1")
+dest=$(cygpath -am "$2")
+dep=$(cygpath -am "$3")
+pl=$(cygpath -am "$4")
+ccdir=$(cygpath -au "$5")
+make_exe=$(cygpath -au "$6")
+nasmdir=$(cygpath -au "$7")
+jobs="$8"
+export PATH="$ccdir:/usr/bin:$(dirname "$make_exe"):$(cygpath -au "$pl/bin"):$(cygpath -au "$dep/bin"):$nasmdir"
+export PKG_CONFIG_PATH="$pl/lib/pkgconfig;$dep/lib/pkgconfig"
+export PKG_CONFIG_LIBDIR="$PKG_CONFIG_PATH"
+export LC_ALL=C
+args=(--target-os=mingw32 --arch=x86_64 --cc=gcc --cxx=g++
+ --disable-debug --disable-doc --disable-stripping --disable-static --enable-shared
+ --enable-pic --enable-runtime-cpudetect --enable-gpl --enable-version3
+ --enable-dxva2 --enable-d3d11va --enable-d3d12va --enable-gmp --enable-gnutls
+ --enable-iconv --enable-libaom --enable-libass --enable-libbluray --enable-libdav1d
+ --enable-libfontconfig --enable-libfreetype --enable-libfribidi --enable-libgme
+ --enable-libgsm --enable-libharfbuzz --enable-libjxl --enable-libmodplug
+ --enable-libmp3lame --enable-libopencore_amrnb --enable-libopencore_amrwb
+ --enable-libopenjpeg --enable-libopus --enable-librtmp --enable-libssh
+ --enable-libsoxr --enable-libspeex --enable-libsrt --enable-libtheora --enable-libvidstab
+ --enable-libvorbis --enable-libx264 --enable-libx265 --enable-libxvid --enable-libvpx
+ --enable-libwebp --enable-libxml2 --enable-libzimg --enable-libzvbi --enable-openal
+ --enable-swresample --enable-vulkan --enable-zlib --enable-libvpl --enable-liblc3
+ --enable-libplacebo --enable-librav1e --enable-librsvg --enable-libsvtav1 --enable-whisper)
+bash "$src/configure" "--prefix=$dest" "--pkg-config=$(cygpath -au "$dep/bin/pkgconf.exe")" \
+ "--extra-cflags=-I$pl/include -I$dep/include" "--extra-ldflags=-L$pl/lib -L$dep/lib" "--logfile=config.log" "${args[@]}"
+"$make_exe" "-j$jobs"
+"$make_exe" install
