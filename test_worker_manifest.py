@@ -235,6 +235,27 @@ class WorkerManifestTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self._generate(bluray_runtime=br_rt)
 
+    def test_manifest_written_bytes_exact_lf_sha256_parity(self):
+        # REV-002 / REV-038: declared manifest SHA256 MUST match raw on-disk bytes (no CRLF rewrite).
+        manifest, sha = self._generate()
+        raw = (self.root / "worker-manifest.json").read_bytes()
+        self.assertNotIn(b"\r\n", raw)
+        import hashlib
+        self.assertEqual(hashlib.sha256(raw).hexdigest(), sha)
+        verified = verify_worker_manifest(self.root, expected_manifest_sha256=sha)
+        self.assertEqual(verified["build_id"], manifest["build_id"])
+
+    def test_manifest_missing_exe_sha_or_wrong_type_rejected(self):
+        # REV-018: missing/non-string sha256 or path must be cleanly rejected, never crash.
+        import json
+        self._generate()
+        mpath = self.root / "worker-manifest.json"
+        data = json.loads(mpath.read_bytes().decode("utf-8"))
+        data["worker_exe"].pop("sha256")
+        mpath.write_bytes((json.dumps(data, sort_keys=True, indent=2) + "\n").encode("utf-8"))
+        with self.assertRaises(ValueError):
+            verify_worker_manifest(self.root)
+
 
 if __name__ == "__main__":
     unittest.main()

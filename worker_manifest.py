@@ -339,13 +339,19 @@ def generate_worker_manifest(
         )
 
     encoded = json.dumps(manifest, sort_keys=True, indent=2) + "\n"
-    manifest_sha = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+    encoded_bytes = encoded.encode("utf-8")
+    manifest_sha = hashlib.sha256(encoded_bytes).hexdigest()
 
     if output_path is not None:
         out = Path(output_path).absolute()
         tmp = out.with_suffix(out.suffix + ".tmp")
-        tmp.write_text(encoded, encoding="utf-8")
+        # REV-038: write exact LF UTF-8 bytes in binary mode so Windows never
+        # rewrites line endings to CRLF and disk SHA256 always equals manifest_sha.
+        tmp.write_bytes(encoded_bytes)
         os.replace(tmp, out)
+        written_sha = digest(out)
+        require(written_sha == manifest_sha,
+                f"worker-manifest.json on-disk SHA256 mismatch: wrote {written_sha}, expected {manifest_sha}")
 
     return manifest, manifest_sha
 
@@ -374,7 +380,7 @@ def verify_worker_manifest(
                 "expected_manifest_sha256 must be 64 lowercase hex chars")
         require(digest(mpath) == expected_manifest_sha256, "worker-manifest.json SHA256 mismatch")
 
-    data = json.loads(mpath.read_text(encoding="utf-8"))
+    data = json.loads(mpath.read_bytes().decode("utf-8"))
     require(isinstance(data, dict), "worker-manifest.json must be a JSON object")
     require(data.get("schema") == WORKER_MANIFEST_SCHEMA, "Unsupported worker manifest schema")
     require(data.get("kind") == WORKER_MANIFEST_KIND, "Unexpected worker manifest kind")
