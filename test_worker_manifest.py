@@ -186,6 +186,55 @@ class WorkerManifestTests(unittest.TestCase):
         self.assertEqual(digest(self.root / WORKER_MANIFEST_FILENAME), sha)
         verify_worker_manifest(self.root, expected_manifest_sha256=sha)
 
+    def _setup_bluray_runtime(self) -> dict:
+        self._write("runtime/java/bin/server/jvm.dll", FAKE_PE_X64 + b"jvm")
+        self._write("runtime/java/bin/java.exe", FAKE_PE_X64 + b"java")
+        self._write("runtime/bluray/libbluray-j2se-1.5.2.jar", b"PK\x03\x04j2se-payload-0123456789")
+        self._write("runtime/bluray/libbluray-awt-j2se-1.5.2.jar", b"PK\x03\x04awt-payload-0123456789")
+        self._write("licenses/OpenJDK-JRE", b"OpenJDK GPLv2+CE")
+        return {
+            "libbluray_version": "1.5.2",
+            "java_home": "runtime/java",
+            "java_source": "adoptium-temurin-jre-x64",
+            "java_version": "17.0.14",
+            "java_arch": "x64",
+            "license_notice": "licenses/OpenJDK-JRE",
+            "java_files": {
+                "runtime/java/bin/server/jvm.dll": digest(self.root / "runtime/java/bin/server/jvm.dll"),
+                "runtime/java/bin/java.exe": digest(self.root / "runtime/java/bin/java.exe"),
+            },
+            "bluray_jars": {
+                "runtime/bluray/libbluray-j2se-1.5.2.jar": digest(self.root / "runtime/bluray/libbluray-j2se-1.5.2.jar"),
+                "runtime/bluray/libbluray-awt-j2se-1.5.2.jar": digest(self.root / "runtime/bluray/libbluray-awt-j2se-1.5.2.jar"),
+            },
+        }
+
+    def test_bluray_runtime_manifest_roundtrip(self):
+        br_rt = self._setup_bluray_runtime()
+        manifest, sha = self._generate(bluray_runtime=br_rt)
+        self.assertIn("bluray_runtime", manifest)
+        verified = verify_worker_manifest(self.root, expected_manifest_sha256=sha)
+        self.assertEqual(verified["bluray_runtime"]["libbluray_version"], "1.5.2")
+
+    def test_bluray_runtime_missing_awt_jar_rejected(self):
+        br_rt = self._setup_bluray_runtime()
+        br_rt["bluray_jars"].pop("runtime/bluray/libbluray-awt-j2se-1.5.2.jar")
+        with self.assertRaises(ValueError):
+            self._generate(bluray_runtime=br_rt)
+
+    def test_bluray_runtime_tampered_jar_rejected(self):
+        br_rt = self._setup_bluray_runtime()
+        _, sha = self._generate(bluray_runtime=br_rt)
+        self._write("runtime/bluray/libbluray-j2se-1.5.2.jar", b"PK\x03\x04TAMPERED-0123456789")
+        with self.assertRaises(ValueError):
+            verify_worker_manifest(self.root, expected_manifest_sha256=sha)
+
+    def test_bluray_runtime_missing_jvm_rejected(self):
+        br_rt = self._setup_bluray_runtime()
+        (self.root / "runtime/java/bin/server/jvm.dll").unlink()
+        with self.assertRaises(ValueError):
+            self._generate(bluray_runtime=br_rt)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -153,6 +153,65 @@ def collect_recursive_dlls(
     return sorted(collected)
 
 
+def _validate_bluray_runtime(
+    root: Path,
+    br_rt: dict,
+    seen_entries: set[str],
+    *,
+    check_pe: bool,
+) -> dict:
+    """Strictly validate optional P3 `bluray_runtime` section (P3-contract-v1 §3.3)."""
+    require(isinstance(br_rt, dict), "bluray_runtime must be a JSON object")
+    ver = br_rt.get("libbluray_version")
+    require(isinstance(ver, str) and bool(ver.strip()), "bluray_runtime.libbluray_version required")
+    java_home = br_rt.get("java_home")
+    require(java_home == "runtime/java",
+            f"bluray_runtime.java_home must be 'runtime/java', got {java_home!r}")
+    for key in ("java_source", "java_version", "license_notice"):
+        val = br_rt.get(key)
+        require(isinstance(val, str) and bool(val.strip()), f"bluray_runtime.{key} required")
+    require(br_rt.get("java_arch") == "x64", "bluray_runtime.java_arch must be 'x64'")
+
+    lic_rel = validate_safe_relpath(br_rt["license_notice"])
+    lic_path = _check_no_redirect_in_root(root, lic_rel)
+    require(lic_path.is_file() and lic_path.stat().st_size > 0,
+            f"bluray_runtime license_notice missing or empty: {lic_rel}")
+
+    java_files = br_rt.get("java_files")
+    require(isinstance(java_files, dict) and bool(java_files),
+            "bluray_runtime.java_files must be a nonempty mapping")
+    jvm_rel = "runtime/java/bin/server/jvm.dll"
+    require(jvm_rel in java_files, f"bluray_runtime.java_files missing {jvm_rel}")
+    for rel, expected_sha in java_files.items():
+        validate_safe_relpath(rel)
+        require(rel.startswith("runtime/java/"), f"java_files entry outside runtime/java/: {rel}")
+        require(isinstance(expected_sha, str) and bool(_SHA256_RE.fullmatch(expected_sha)),
+                f"Invalid SHA256 for {rel}")
+        _check_unique_casefold(seen_entries, rel)
+        target = _check_no_redirect_in_root(root, rel)
+        require(target.is_file() and target.stat().st_size > 0, f"Invalid java runtime file: {rel}")
+        if check_pe and rel.casefold().endswith((".dll", ".exe")):
+            pe_x64(target)
+        require(digest(target) == expected_sha, f"SHA256 mismatch for {rel}")
+
+    bluray_jars = br_rt.get("bluray_jars")
+    require(isinstance(bluray_jars, dict), "bluray_runtime.bluray_jars must be a mapping")
+    required_j2se = f"runtime/bluray/libbluray-j2se-{ver}.jar"
+    required_awt = f"runtime/bluray/libbluray-awt-j2se-{ver}.jar"
+    require(required_j2se in bluray_jars, f"Missing main BD-J JAR in manifest: {required_j2se}")
+    require(required_awt in bluray_jars, f"Missing paired BD-J AWT JAR in manifest: {required_awt}")
+    for rel, expected_sha in bluray_jars.items():
+        validate_safe_relpath(rel)
+        require(rel.startswith("runtime/bluray/"), f"bluray_jars entry outside runtime/bluray/: {rel}")
+        require(isinstance(expected_sha, str) and bool(_SHA256_RE.fullmatch(expected_sha)),
+                f"Invalid SHA256 for {rel}")
+        _check_unique_casefold(seen_entries, rel)
+        target = _check_no_redirect_in_root(root, rel)
+        require(target.is_file() and target.stat().st_size > 0, f"Invalid BD-J JAR file: {rel}")
+        require(digest(target) == expected_sha, f"SHA256 mismatch for {rel}")
+    return br_rt
+
+
 def generate_worker_manifest(
     *,
     app_root: str | Path,
@@ -163,6 +222,7 @@ def generate_worker_manifest(
     protocol_minor: int = WORKER_PROTOCOL_MINOR,
     shared_dlls: list[str] | None = None,
     license_names: list[str] | None = None,
+    bluray_runtime: dict | None = None,
     output_path: str | Path | None = None,
     import_scanner: Callable[[Path], list[str]] | None = None,
     system_dir: Path | None = None,
@@ -273,6 +333,10 @@ def generate_worker_manifest(
         "shared_dlls": dll_hashes,
         "licenses": lic_hashes,
     }
+    if bluray_runtime is not None:
+        manifest["bluray_runtime"] = _validate_bluray_runtime(
+            root, bluray_runtime, seen_entries, check_pe=check_pe
+        )
 
     encoded = json.dumps(manifest, sort_keys=True, indent=2) + "\n"
     manifest_sha = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
@@ -397,6 +461,9 @@ def verify_worker_manifest(
     for p in lic_root.iterdir():
         clean_entry(p)
         _check_unique_casefold(lic_seen, p.name)
+
+    if "bluray_runtime" in data and data["bluray_runtime"] is not None:
+        _validate_bluray_runtime(root, data["bluray_runtime"], seen_entries, check_pe=check_pe)
 
     return data
 

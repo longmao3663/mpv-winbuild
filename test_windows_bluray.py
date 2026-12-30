@@ -13,8 +13,16 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+import zipfile
 
 import windows_bluray as b
+
+
+def _make_jar(path: Path, entry: str = 'META-INF/MANIFEST.MF', data: bytes = b'Manifest-Version: 1.0\n') -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(path, 'w') as zf:
+        zf.writestr(entry, data)
+    return path
 
 
 def u(n, w=2):
@@ -113,6 +121,83 @@ class SourceContract(unittest.TestCase):
             return 'S src/x.c' if args[0] == 'ls-files' and repo == self.nested else self.fake_git(repo, *args)
         with patch.object(b, 'git', fake), self.assertRaises(ValueError):
             b.dependency_source(self.root)
+
+
+class BdjRuntimeContract(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.app = Path(self.tmp.name).resolve() / 'app'
+        self.java_home = self.app / 'runtime/java'
+        self.jar_dir = self.app / 'runtime/bluray'
+        (self.app / 'licenses').mkdir(parents=True)
+        (self.app / 'licenses/OpenJDK-JRE').write_text('GPLv2+CE notice\n', encoding='utf-8')
+        jvm = self.java_home / 'bin/server/jvm.dll'
+        jvm.parent.mkdir(parents=True)
+        jvm.write_bytes(b'MZ' + b'\0' * 128)
+        (self.java_home / 'bin/java.exe').write_bytes(b'MZ' + b'\0' * 128)
+        _make_jar(self.jar_dir / b.BDJ_J2SE_JAR)
+        _make_jar(self.jar_dir / b.BDJ_AWT_JAR)
+
+    def test_complete_bdj_runtime_passes(self):
+        res = b.probe_bluray_runtime(self.app)
+        self.assertTrue(res['libjvm_detected'])
+        self.assertTrue(res['bdj_handled'])
+        self.assertEqual(res['jar_status'], 'ok')
+        self.assertEqual(res['failure_stage'], 'none')
+        self.assertEqual(set(res['bluray_jars']), {b.BDJ_J2SE_JAR, b.BDJ_AWT_JAR})
+
+    def test_missing_jvm_never_falls_back_to_system_java(self):
+        (self.java_home / 'bin/server/jvm.dll').unlink()
+        fake_sys = Path(self.tmp.name).resolve() / 'sysjava'
+        (fake_sys / 'bin/server').mkdir(parents=True)
+        (fake_sys / 'bin/server/jvm.dll').write_bytes(b'MZ' + b'\0' * 128)
+        with patch.dict(os.environ, {'JAVA_HOME': str(fake_sys)}):
+            res = b.probe_bluray_runtime(self.app)
+        self.assertFalse(res['libjvm_detected'])
+        self.assertFalse(res['bdj_handled'])
+        self.assertEqual(res['failure_stage'], 'missing_jvm')
+
+    def test_missing_awt_jar_diagnosed(self):
+        (self.jar_dir / b.BDJ_AWT_JAR).unlink()
+        res = b.probe_bluray_runtime(self.app)
+        self.assertTrue(res['libjvm_detected'])
+        self.assertFalse(res['bdj_handled'])
+        self.assertEqual(res['jar_status'], 'missing_awt')
+        self.assertEqual(res['failure_stage'], 'missing_jar')
+
+    def test_missing_main_j2se_jar_diagnosed(self):
+        (self.jar_dir / b.BDJ_J2SE_JAR).unlink()
+        res = b.probe_bluray_runtime(self.app)
+        self.assertFalse(res['bdj_handled'])
+        self.assertEqual(res['jar_status'], 'missing_j2se')
+        self.assertEqual(res['failure_stage'], 'missing_jar')
+
+    def test_corrupt_jar_diagnosed(self):
+        (self.jar_dir / b.BDJ_AWT_JAR).write_bytes(b'not-a-valid-jar-file-at-all')
+        res = b.probe_bluray_runtime(self.app)
+        self.assertTrue(res['libjvm_detected'])
+        self.assertFalse(res['bdj_handled'])
+        self.assertEqual(res['jar_status'], 'corrupt_jar')
+        self.assertEqual(res['failure_stage'], 'corrupt_jar')
+
+    def test_build_bluray_requires_explicit_ant_and_jdk_when_enabled(self):
+        with self.assertRaises(ValueError):
+            b.build_bluray(self.app, self.app / 'b', self.app / 'p', self.app / 'n',
+                           'meson', 'ninja', {}, None, '1', lambda *a: None,
+                           build_bdj_jar=True, ant_exe=None, jdk_home=None)
+
+    def test_manifest_entry_builder(self):
+        entry = b.build_bluray_runtime_manifest_entry(
+            self.app,
+            java_source='adoptium-temurin-x64',
+            java_version='17.0.14',
+        )
+        self.assertEqual(entry['libbluray_version'], '1.5.2')
+        self.assertEqual(entry['java_arch'], 'x64')
+        self.assertIn('runtime/java/bin/server/jvm.dll', entry['java_files'])
+        self.assertIn(f'runtime/bluray/{b.BDJ_J2SE_JAR}', entry['bluray_jars'])
+        self.assertIn(f'runtime/bluray/{b.BDJ_AWT_JAR}', entry['bluray_jars'])
 
 
 if __name__ == '__main__':

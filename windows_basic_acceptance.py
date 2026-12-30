@@ -7,6 +7,13 @@ import re
 import subprocess as sp
 import sys
 from windows_sdk_contract import digest, verify_sdk, verify_bundle, clean_entry, require
+from windows_bluray import probe_bluray_runtime, LIBBLURAY_VERSION
+
+def verify_bdj_runtime_layout(app_root, version=LIBBLURAY_VERSION):
+    """Verify bundled BD-J x64 JRE + paired JAR layout (P3-01, no system Java fallback)."""
+    res = probe_bluray_runtime(app_root, version=version)
+    require(res["bdj_handled"], f"BD-J runtime invalid ({res['failure_stage']}): {res['diagnostic']}")
+    return res
 
 def read(p):
     clean_entry(p)

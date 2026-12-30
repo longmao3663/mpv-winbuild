@@ -1,9 +1,18 @@
-"""Source-built Windows Blu-ray producer (development QA, no BD-J/JAR build)."""
+"""Source-built Windows Blu-ray producer (libbluray 1.5.2 + BD-J dual JAR/JRE validation)."""
 from pathlib import Path
 import hashlib
 import json
+import os
 import re
 import subprocess as sp
+import zipfile
+
+LIBBLURAY_VERSION = "1.5.2"
+BDJ_J2SE_JAR = f"libbluray-j2se-{LIBBLURAY_VERSION}.jar"
+BDJ_AWT_JAR = f"libbluray-awt-j2se-{LIBBLURAY_VERSION}.jar"
+BDJ_PAIRED_JARS = (BDJ_J2SE_JAR, BDJ_AWT_JAR)
+JAVA_JVM_REL = "bin/server/jvm.dll"
+JAVA_EXE_REL = "bin/java.exe"
 
 def sha(p):
     h = hashlib.sha256()
@@ -34,19 +43,236 @@ def dependency_source(source):
             raise ValueError("libbluray or nested libudfread has hidden index state")
     return {"libbluray": git(source, "rev-parse", "HEAD"), "libudfread": m[1]}
 
-def build_bluray(source, build, prefix, native, meson, ninja, env, log, jobs, run):
+def _is_valid_jar(path: Path) -> bool:
+    """Validate that a JAR file is a readable non-empty ZIP archive."""
+    try:
+        if not path.is_file() or path.is_symlink() or path.stat().st_size < 22:
+            return False
+        with path.open("rb") as f:
+            if f.read(4) != b"PK\x03\x04":
+                return False
+        with zipfile.ZipFile(path, "r") as zf:
+            bad = zf.testzip()
+            return bad is None and len(zf.namelist()) > 0
+    except (OSError, zipfile.BadZipFile, zipfile.LargeZipFile):
+        return False
+
+
+def validate_bdj_jars(jar_dir: str | Path, version: str = LIBBLURAY_VERSION) -> dict:
+    """Validate matching paired BD-J JARs (j2se + awt-j2se) without system fallback."""
+    root = Path(jar_dir).absolute()
+    j2se_name = f"libbluray-j2se-{version}.jar"
+    awt_name = f"libbluray-awt-j2se-{version}.jar"
+    j2se = root / j2se_name
+    awt = root / awt_name
+
+    j2se_exists = j2se.exists() and not j2se.is_symlink() and j2se.is_file()
+    awt_exists = awt.exists() and not awt.is_symlink() and awt.is_file()
+    if not j2se_exists and not awt_exists:
+        return {
+            "ok": False,
+            "jar_status": "missing_j2se_or_awt",
+            "failure_stage": "missing_jar",
+            "jars": {},
+            "diagnostic": f"Missing paired BD-J JARs in {root}: {j2se_name}, {awt_name}",
+        }
+    if not j2se_exists:
+        return {
+            "ok": False,
+            "jar_status": "missing_j2se",
+            "failure_stage": "missing_jar",
+            "jars": {},
+            "diagnostic": f"Missing BD-J main JAR: {j2se_name}",
+        }
+    if not awt_exists:
+        return {
+            "ok": False,
+            "jar_status": "missing_awt",
+            "failure_stage": "missing_jar",
+            "jars": {},
+            "diagnostic": f"Missing paired BD-J AWT JAR: {awt_name}",
+        }
+    if not _is_valid_jar(j2se) or not _is_valid_jar(awt):
+        return {
+            "ok": False,
+            "jar_status": "corrupt_jar",
+            "failure_stage": "corrupt_jar",
+            "jars": {},
+            "diagnostic": f"Corrupt or invalid BD-J JAR archive in {root}",
+        }
+    return {
+        "ok": True,
+        "jar_status": "ok",
+        "failure_stage": "none",
+        "jars": {
+            j2se_name: sha(j2se),
+            awt_name: sha(awt),
+        },
+        "diagnostic": "",
+    }
+
+
+def validate_java_runtime(
+    java_home: str | Path,
+    *,
+    expected_arch: str = "x64",
+    source: str = "bundled-jre",
+    version: str = "unknown",
+    license_notice: str = "licenses/OpenJDK-JRE",
+) -> dict:
+    """Validate bundled x64 JRE layout under runtime/java/. Never probes system JAVA_HOME."""
+    root = Path(java_home).absolute()
+    if expected_arch != "x64":
+        return {
+            "ok": False,
+            "libjvm_detected": False,
+            "failure_stage": "missing_jvm",
+            "java_files": {},
+            "diagnostic": f"Unsupported JRE arch: {expected_arch} (expected x64)",
+        }
+    if not root.is_dir() or root.is_symlink():
+        return {
+            "ok": False,
+            "libjvm_detected": False,
+            "failure_stage": "missing_jvm",
+            "java_files": {},
+            "diagnostic": f"Bundled Java runtime directory missing: {root}",
+        }
+    jvm = root / JAVA_JVM_REL
+    if not jvm.is_file() or jvm.is_symlink() or jvm.stat().st_size == 0:
+        return {
+            "ok": False,
+            "libjvm_detected": False,
+            "failure_stage": "missing_jvm",
+            "java_files": {},
+            "diagnostic": f"Bundled JVM library missing: {jvm}",
+        }
+    java_files = {JAVA_JVM_REL: sha(jvm)}
+    java_exe = root / JAVA_EXE_REL
+    if java_exe.is_file() and not java_exe.is_symlink() and java_exe.stat().st_size > 0:
+        java_files[JAVA_EXE_REL] = sha(java_exe)
+    return {
+        "ok": True,
+        "libjvm_detected": True,
+        "failure_stage": "none",
+        "java_home": str(root),
+        "java_source": source,
+        "java_version": version,
+        "java_arch": expected_arch,
+        "license_notice": license_notice,
+        "java_files": java_files,
+        "diagnostic": "",
+    }
+
+
+def probe_bluray_runtime(app_root: str | Path, version: str = LIBBLURAY_VERSION) -> dict:
+    """Probe bundled runtime/java and runtime/bluray strictly without system Java fallback."""
+    root = Path(app_root).absolute()
+    java_res = validate_java_runtime(root / "runtime/java")
+    jar_res = validate_bdj_jars(root / "runtime/bluray", version=version)
+    if not java_res["ok"]:
+        return {
+            "libjvm_detected": False,
+            "bdj_handled": False,
+            "jar_status": jar_res["jar_status"],
+            "failure_stage": "missing_jvm",
+            "java_files": {},
+            "bluray_jars": jar_res["jars"],
+            "diagnostic": java_res["diagnostic"],
+        }
+    if not jar_res["ok"]:
+        return {
+            "libjvm_detected": True,
+            "bdj_handled": False,
+            "jar_status": jar_res["jar_status"],
+            "failure_stage": jar_res["failure_stage"],
+            "java_files": java_res["java_files"],
+            "bluray_jars": {},
+            "diagnostic": jar_res["diagnostic"],
+        }
+    return {
+        "libjvm_detected": True,
+        "bdj_handled": True,
+        "jar_status": "ok",
+        "failure_stage": "none",
+        "java_files": java_res["java_files"],
+        "bluray_jars": jar_res["jars"],
+        "diagnostic": "",
+    }
+
+
+def build_bluray_runtime_manifest_entry(
+    app_root: str | Path,
+    *,
+    java_source: str,
+    java_version: str,
+    java_arch: str = "x64",
+    license_notice: str = "licenses/OpenJDK-JRE",
+    libbluray_version: str = LIBBLURAY_VERSION,
+) -> dict:
+    """Build worker-manifest.json bluray_runtime section from verified app_root/runtime."""
+    root = Path(app_root).absolute()
+    java_res = validate_java_runtime(
+        root / "runtime/java",
+        expected_arch=java_arch,
+        source=java_source,
+        version=java_version,
+        license_notice=license_notice,
+    )
+    if not java_res["ok"]:
+        raise ValueError(java_res["diagnostic"])
+    jar_res = validate_bdj_jars(root / "runtime/bluray", version=libbluray_version)
+    if not jar_res["ok"]:
+        raise ValueError(jar_res["diagnostic"])
+    return {
+        "libbluray_version": libbluray_version,
+        "java_home": "runtime/java",
+        "java_source": java_source,
+        "java_version": java_version,
+        "java_arch": java_arch,
+        "license_notice": license_notice,
+        "java_files": {
+            f"runtime/java/{rel}": digest_hex
+            for rel, digest_hex in sorted(java_res["java_files"].items())
+        },
+        "bluray_jars": {
+            f"runtime/bluray/{name}": digest_hex
+            for name, digest_hex in sorted(jar_res["jars"].items())
+        },
+    }
+
+
+def build_bluray(source, build, prefix, native, meson, ninja, env, log, jobs, run,
+                 *, build_bdj_jar=False, ant_exe=None, jdk_home=None):
+    if build_bdj_jar:
+        if not ant_exe or not Path(ant_exe).is_file():
+            raise ValueError("BD-J JAR build requested but Ant executable is missing (no system fallback)")
+        if not jdk_home or not Path(jdk_home).is_dir():
+            raise ValueError("BD-J JAR build requested but JDK home is missing (no system fallback)")
     source = source.resolve(strict=True)
     sources = dependency_source(source)
+    bdj_opt = "-Dbdj_jar=disabled"
+    build_env = env
+    if build_bdj_jar:
+        build_env = dict(env)
+        build_env["JAVA_HOME"] = str(Path(jdk_home).resolve())
+        build_env["ANT"] = str(Path(ant_exe).resolve())
+        build_env["PATH"] = os.pathsep.join([
+            str(Path(jdk_home).resolve() / "bin"),
+            str(Path(ant_exe).resolve().parent),
+            env.get("PATH", ""),
+        ])
+        bdj_opt = "-Dbdj_jar=enabled"
     # Force the committed libudfread gitlink even when a system provider exists.
     run([meson, "setup", build, source, "--native-file", native,
          "--wrap-mode=nodownload", "--force-fallback-for=libudfread",
          "--buildtype=release", "-Dbackend_max_links=1", f"--prefix={prefix}", "--libdir=lib",
          "--bindir=bin", "-Ddefault_library=shared", "-Dembed_udfread=true",
-         "-Dlibudfread:embed_udfread=true", "-Dbdj_jar=disabled",
+         "-Dlibudfread:embed_udfread=true", bdj_opt,
          "-Dfreetype=enabled", "-Dlibxml2=enabled",
          "-Denable_tools=true", "-Denable_examples=false",
-         "-Denable_devtools=false"], env, log)
-    run([ninja, "-C", build, "-j", jobs, "install"], env, log)
+         "-Denable_devtools=false"], build_env, log)
+    run([ninja, "-C", build, "-j", jobs, "install"], build_env, log)
     targets = json.loads((build/"meson-info/intro-targets.json").read_text(encoding="utf-8"))
     # Confirm the nested subproject was actually compiled, not merely checked out.
     udf = [t for t in targets if t.get("subproject") == "libudfread" and t["type"] == "static library" and t["name"] == "udfread"]
@@ -61,14 +287,21 @@ def build_bluray(source, build, prefix, native, meson, ninja, env, log, jobs, ru
         if not p.is_file() or not p.stat().st_size:
             raise ValueError(f"libbluray install missing {name}")
         artifacts[name] = sha(p)
+    bdj_jars = {}
+    if build_bdj_jar:
+        jar_res = validate_bdj_jars(prefix / "share/java", version=LIBBLURAY_VERSION)
+        if not jar_res["ok"]:
+            raise ValueError(jar_res["diagnostic"])
+        bdj_jars = jar_res["jars"]
     meta = (prefix/"lib/pkgconfig/libbluray.pc").read_text(encoding="utf-8")
     if not re.search(r"^Version:\s*1\.5\.2\s*$", meta, re.M):
         raise ValueError("unexpected installed libbluray API version (update the version contract if intentional)")
     if dependency_source(source) != sources:
         raise ValueError("libbluray source identity changed during build")
-    return {"sources": sources, "version": "1.5.2",
+    return {"sources": sources, "version": LIBBLURAY_VERSION,
             "soname": "libbluray-4.dll", "libudfread_embedded": True,
-            "bdj_jar_built": False, "artifacts": artifacts,
+            "bdj_jar_built": bool(build_bdj_jar), "bdj_jars": bdj_jars,
+            "artifacts": artifacts,
             "udfread_static": {Path(f).name: sha(f) for f in udf[0]["filename"]}}
 
 def verify_runtime(stage):
