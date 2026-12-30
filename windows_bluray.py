@@ -166,14 +166,22 @@ def validate_java_runtime(
 
 
 def probe_bluray_runtime(app_root: str | Path, version: str = LIBBLURAY_VERSION) -> dict:
-    """Probe bundled runtime/java and runtime/bluray strictly without system Java fallback."""
+    """Probe bundled runtime/java and runtime/bluray strictly without system Java fallback.
+
+    REV-033: Static file/archive presence ONLY sets ``static_inventory_verified=True``.
+    It NEVER asserts ``bdj_runtime_verified=True`` or ``bdj_handled=True`` because
+    file existence does not prove live JVM loading, licensing, or interactive BD-J menu playback.
+    """
     root = Path(app_root).absolute()
     java_res = validate_java_runtime(root / "runtime/java")
     jar_res = validate_bdj_jars(root / "runtime/bluray", version=version)
     if not java_res["ok"]:
         return {
             "libjvm_detected": False,
+            "static_inventory_verified": False,
+            "bdj_runtime_verified": False,
             "bdj_handled": False,
+            "verification_level": "incomplete",
             "jar_status": jar_res["jar_status"],
             "failure_stage": "missing_jvm",
             "java_files": {},
@@ -183,7 +191,10 @@ def probe_bluray_runtime(app_root: str | Path, version: str = LIBBLURAY_VERSION)
     if not jar_res["ok"]:
         return {
             "libjvm_detected": True,
+            "static_inventory_verified": False,
+            "bdj_runtime_verified": False,
             "bdj_handled": False,
+            "verification_level": "incomplete",
             "jar_status": jar_res["jar_status"],
             "failure_stage": jar_res["failure_stage"],
             "java_files": java_res["java_files"],
@@ -192,12 +203,15 @@ def probe_bluray_runtime(app_root: str | Path, version: str = LIBBLURAY_VERSION)
         }
     return {
         "libjvm_detected": True,
-        "bdj_handled": True,
+        "static_inventory_verified": True,
+        "bdj_runtime_verified": False,
+        "bdj_handled": False,
+        "verification_level": "static_inventory_only",
         "jar_status": "ok",
         "failure_stage": "none",
         "java_files": java_res["java_files"],
         "bluray_jars": jar_res["jars"],
-        "diagnostic": "",
+        "diagnostic": "Static inventory verified only; live JVM and real BD-J menu playback not yet verified",
     }
 
 
@@ -224,6 +238,9 @@ def build_bluray_runtime_manifest_entry(
     jar_res = validate_bdj_jars(root / "runtime/bluray", version=libbluray_version)
     if not jar_res["ok"]:
         raise ValueError(jar_res["diagnostic"])
+    lic_path = root / license_notice
+    if not lic_path.is_file() or lic_path.is_symlink() or lic_path.stat().st_size == 0:
+        raise ValueError(f"Bundled Java license_notice missing or empty: {lic_path}")
     return {
         "libbluray_version": libbluray_version,
         "java_home": "runtime/java",
@@ -231,6 +248,9 @@ def build_bluray_runtime_manifest_entry(
         "java_version": java_version,
         "java_arch": java_arch,
         "license_notice": license_notice,
+        "static_inventory_verified": True,
+        "bdj_runtime_verified": False,
+        "verification_level": "static_inventory_only",
         "java_files": {
             f"runtime/java/{rel}": digest_hex
             for rel, digest_hex in sorted(java_res["java_files"].items())

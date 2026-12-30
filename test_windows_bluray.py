@@ -139,10 +139,14 @@ class BdjRuntimeContract(unittest.TestCase):
         _make_jar(self.jar_dir / b.BDJ_J2SE_JAR)
         _make_jar(self.jar_dir / b.BDJ_AWT_JAR)
 
-    def test_complete_bdj_runtime_passes(self):
+    def test_complete_bdj_runtime_passes_static_inventory_only(self):
+        # REV-033: file existence proves static inventory ONLY, never live BD-J execution.
         res = b.probe_bluray_runtime(self.app)
         self.assertTrue(res['libjvm_detected'])
-        self.assertTrue(res['bdj_handled'])
+        self.assertTrue(res['static_inventory_verified'])
+        self.assertFalse(res['bdj_runtime_verified'])
+        self.assertFalse(res['bdj_handled'])
+        self.assertEqual(res['verification_level'], 'static_inventory_only')
         self.assertEqual(res['jar_status'], 'ok')
         self.assertEqual(res['failure_stage'], 'none')
         self.assertEqual(set(res['bluray_jars']), {b.BDJ_J2SE_JAR, b.BDJ_AWT_JAR})
@@ -155,6 +159,8 @@ class BdjRuntimeContract(unittest.TestCase):
         with patch.dict(os.environ, {'JAVA_HOME': str(fake_sys)}):
             res = b.probe_bluray_runtime(self.app)
         self.assertFalse(res['libjvm_detected'])
+        self.assertFalse(res['static_inventory_verified'])
+        self.assertFalse(res['bdj_runtime_verified'])
         self.assertFalse(res['bdj_handled'])
         self.assertEqual(res['failure_stage'], 'missing_jvm')
 
@@ -162,6 +168,8 @@ class BdjRuntimeContract(unittest.TestCase):
         (self.jar_dir / b.BDJ_AWT_JAR).unlink()
         res = b.probe_bluray_runtime(self.app)
         self.assertTrue(res['libjvm_detected'])
+        self.assertFalse(res['static_inventory_verified'])
+        self.assertFalse(res['bdj_runtime_verified'])
         self.assertFalse(res['bdj_handled'])
         self.assertEqual(res['jar_status'], 'missing_awt')
         self.assertEqual(res['failure_stage'], 'missing_jar')
@@ -169,6 +177,8 @@ class BdjRuntimeContract(unittest.TestCase):
     def test_missing_main_j2se_jar_diagnosed(self):
         (self.jar_dir / b.BDJ_J2SE_JAR).unlink()
         res = b.probe_bluray_runtime(self.app)
+        self.assertFalse(res['static_inventory_verified'])
+        self.assertFalse(res['bdj_runtime_verified'])
         self.assertFalse(res['bdj_handled'])
         self.assertEqual(res['jar_status'], 'missing_j2se')
         self.assertEqual(res['failure_stage'], 'missing_jar')
@@ -177,6 +187,8 @@ class BdjRuntimeContract(unittest.TestCase):
         (self.jar_dir / b.BDJ_AWT_JAR).write_bytes(b'not-a-valid-jar-file-at-all')
         res = b.probe_bluray_runtime(self.app)
         self.assertTrue(res['libjvm_detected'])
+        self.assertFalse(res['static_inventory_verified'])
+        self.assertFalse(res['bdj_runtime_verified'])
         self.assertFalse(res['bdj_handled'])
         self.assertEqual(res['jar_status'], 'corrupt_jar')
         self.assertEqual(res['failure_stage'], 'corrupt_jar')
@@ -195,9 +207,21 @@ class BdjRuntimeContract(unittest.TestCase):
         )
         self.assertEqual(entry['libbluray_version'], '1.5.2')
         self.assertEqual(entry['java_arch'], 'x64')
+        self.assertTrue(entry['static_inventory_verified'])
+        self.assertFalse(entry['bdj_runtime_verified'])
+        self.assertEqual(entry['verification_level'], 'static_inventory_only')
         self.assertIn('runtime/java/bin/server/jvm.dll', entry['java_files'])
         self.assertIn(f'runtime/bluray/{b.BDJ_J2SE_JAR}', entry['bluray_jars'])
         self.assertIn(f'runtime/bluray/{b.BDJ_AWT_JAR}', entry['bluray_jars'])
+
+    def test_manifest_entry_builder_requires_license_notice(self):
+        (self.app / 'licenses/OpenJDK-JRE').unlink()
+        with self.assertRaises(ValueError):
+            b.build_bluray_runtime_manifest_entry(
+                self.app,
+                java_source='adoptium-temurin-x64',
+                java_version='17.0.14',
+            )
 
 
 if __name__ == '__main__':

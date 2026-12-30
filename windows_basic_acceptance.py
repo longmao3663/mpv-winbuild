@@ -10,10 +10,19 @@ from windows_sdk_contract import digest, verify_sdk, verify_bundle, clean_entry,
 from windows_bluray import probe_bluray_runtime, LIBBLURAY_VERSION
 
 def verify_bdj_runtime_layout(app_root, version=LIBBLURAY_VERSION):
-    """Verify bundled BD-J x64 JRE + paired JAR layout (P3-01, no system Java fallback)."""
+    """Verify bundled BD-J x64 JRE + paired JAR static layout (P3-01 / REV-033).
+
+    Static inventory passing does NOT establish live BD-J runtime verification.
+    """
     res = probe_bluray_runtime(app_root, version=version)
-    require(res["bdj_handled"], f"BD-J runtime invalid ({res['failure_stage']}): {res['diagnostic']}")
-    return res
+    require(res["static_inventory_verified"],
+            f"BD-J static runtime inventory invalid ({res['failure_stage']}): {res['diagnostic']}")
+    return {
+        "static_inventory_verified": True,
+        "bdj_runtime_verified": False,
+        "verification_level": res["verification_level"],
+        "jar_status": res["jar_status"],
+    }
 
 def read(p):
     clean_entry(p)
@@ -122,6 +131,14 @@ def main():
         require("List of available titles" in log,"No actual BD demux evidence")
         return {"fixture_sha256":actual,"real_bd_demux":True}
     case("sdr-null",sdr);case("fel-null",fel);case("bluray-null",bd)
+    def bdj_static():
+        if not a.app_job:
+            raise FileNotFoundError("No app job supplied for bundled BD-J static inventory check")
+        appjob = a.app_job.resolve(strict=True)
+        ar = read(appjob / "receipt.json")
+        bundle = Path(ar["run_path"]).resolve(strict=True).parent
+        return verify_bdj_runtime_layout(bundle)
+    case("bdj-runtime-static-inventory", bdj_static)
     def app():
         if not a.app_job:raise FileNotFoundError("No successful current app receipt supplied")
         appjob=a.app_job.resolve(strict=True);ar=read(appjob/"receipt.json")

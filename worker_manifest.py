@@ -209,6 +209,30 @@ def _validate_bluray_runtime(
         target = _check_no_redirect_in_root(root, rel)
         require(target.is_file() and target.stat().st_size > 0, f"Invalid BD-J JAR file: {rel}")
         require(digest(target) == expected_sha, f"SHA256 mismatch for {rel}")
+
+    # REV-033: separate static file inventory verification from live BD-J runtime proof.
+    static_inv = br_rt.get("static_inventory_verified", True)
+    require(isinstance(static_inv, bool) and static_inv,
+            "bluray_runtime.static_inventory_verified must be true when bluray_runtime is present")
+    rt_verified = br_rt.get("bdj_runtime_verified", False)
+    require(isinstance(rt_verified, bool), "bluray_runtime.bdj_runtime_verified must be boolean")
+    if rt_verified:
+        ev = br_rt.get("bdj_runtime_evidence")
+        require(isinstance(ev, dict),
+                "bluray_runtime.bdj_runtime_verified=true requires bdj_runtime_evidence object")
+        require(ev.get("jvm_loaded") is True and ev.get("disc_menu_tested") is True,
+                "bdj_runtime_evidence requires jvm_loaded=true and disc_menu_tested=true")
+        rec_sha = ev.get("receipt_sha256")
+        require(isinstance(rec_sha, str) and bool(_SHA256_RE.fullmatch(rec_sha)),
+                "bdj_runtime_evidence.receipt_sha256 must be 64 lowercase hex chars")
+    else:
+        level = br_rt.get("verification_level", "static_inventory_only")
+        require(level == "static_inventory_only",
+                f"Unverified bluray_runtime must declare verification_level='static_inventory_only', got {level!r}")
+    br_rt.setdefault("static_inventory_verified", True)
+    br_rt.setdefault("bdj_runtime_verified", False)
+    if not br_rt["bdj_runtime_verified"]:
+        br_rt.setdefault("verification_level", "static_inventory_only")
     return br_rt
 
 

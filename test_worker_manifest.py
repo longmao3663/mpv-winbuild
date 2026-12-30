@@ -256,6 +256,36 @@ class WorkerManifestTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify_worker_manifest(self.root)
 
+    def test_bluray_runtime_verified_flag_requires_evidence(self):
+        # REV-033: manifest must not claim bdj_runtime_verified=true without evidence.
+        br_rt = self._setup_bluray_runtime()
+        br_rt["bdj_runtime_verified"] = True
+        with self.assertRaises(ValueError):
+            self._generate(bluray_runtime=br_rt)
+        br_rt["bdj_runtime_evidence"] = {
+            "jvm_loaded": True,
+            "disc_menu_tested": False,
+            "receipt_sha256": "a" * 64,
+        }
+        with self.assertRaises(ValueError):
+            self._generate(bluray_runtime=br_rt)
+        br_rt["bdj_runtime_evidence"]["disc_menu_tested"] = True
+        manifest, sha = self._generate(bluray_runtime=br_rt)
+        verified = verify_worker_manifest(self.root, expected_manifest_sha256=sha)
+        self.assertTrue(verified["bluray_runtime"]["bdj_runtime_verified"])
+
+    def test_bluray_runtime_unverified_requires_static_inventory_level(self):
+        br_rt = self._setup_bluray_runtime()
+        br_rt["bdj_runtime_verified"] = False
+        br_rt["verification_level"] = "full_runtime_verified"
+        with self.assertRaises(ValueError):
+            self._generate(bluray_runtime=br_rt)
+        br_rt["verification_level"] = "static_inventory_only"
+        _, sha = self._generate(bluray_runtime=br_rt)
+        verified = verify_worker_manifest(self.root, expected_manifest_sha256=sha)
+        self.assertFalse(verified["bluray_runtime"]["bdj_runtime_verified"])
+        self.assertTrue(verified["bluray_runtime"]["static_inventory_verified"])
+
 
 if __name__ == "__main__":
     unittest.main()
